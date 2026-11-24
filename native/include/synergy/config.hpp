@@ -18,6 +18,9 @@ struct Config {
     int home_delay_ms=0;
     int idle_timeout_ms=15000;
     bool input_bridge=false;
+    // Opt-in, default-off: accept Deskflow 1.26 language-aware DKRP repeats.
+    // Never enabled automatically; no server detection or fallback.
+    bool deskflow_126_repeat_compat=false;
     std::string bridge_ca_file,bridge_cert_file,bridge_key_file,bridge_server_name;
     Json json()const;
     static Config from_json(const Json&);

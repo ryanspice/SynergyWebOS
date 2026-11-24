@@ -331,7 +331,7 @@ mode.
 
 | Item | Location | Status |
 |---|---|---|
-| `DKRP` strict 12-byte check may reject Dragon's optional language suffix | `native/src/protocol.cpp:631` | OPEN - allow `p.size() >= 12`, parse first 12 bytes |
+| `DKRP` strict 12-byte check may reject Dragon's optional language suffix | `native/src/protocol.cpp:631` | **RESOLVED on host 2026-11-23** - bounded, default-off `deskflow_126_repeat_compat` accepts exactly `16 + L` bytes with `L <= 32`; the 12-byte default and all malformed rejections are unchanged. Dragon runtime confirmation remains owner-gated. |
 | TLS on port 24800: Dragon Core defaults to TLS, client fails closed | `native/src/protocol.cpp:74` | GATED - verify Dragon compatibility mode emits plaintext Synergy 1.4 |
 | UI text claimed "No TLS or clipboard" and no absolute positioning, both implemented | `native/src/i18n.cpp` `input.warning` / `input.note` | RESOLVED - both locales now state that clipboard is unsupported, the optional mTLS bridge carries controller input, and absolute positioning is implemented |
 | Hardcoded `libim.so.1.0.0` soname may change on newer webOS | `native/src/input.cpp:27` | OPEN - add soname fallback list |

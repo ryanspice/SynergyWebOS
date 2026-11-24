@@ -80,6 +80,15 @@ namespace {
         p16(v,button);
         return v;
     }
+    // Deskflow 1.26 language-aware repeat: four uint16 fields, a big-endian
+    // uint32 language byte count, then exactly that many ignored bytes.
+    Bytes dkrp_ext(uint16_t id,uint16_t mask,uint16_t count,uint16_t button,std::string_view lang){
+        auto v=b("DKRP");
+        p16(v,id); p16(v,mask); p16(v,count); p16(v,button);
+        p32(v,static_cast<uint32_t>(lang.size()));
+        v.insert(v.end(),lang.begin(),lang.end());
+        return v;
+    }
     Bytes dgpd(uint8_t slot,uint32_t capture,uint64_t sequence,const bridge::GamepadState& state){
         auto v=b("DGPD");
         v.push_back(1);
@@ -880,6 +889,93 @@ namespace {
             check(h.session.pump(214,100)==9&&h.input.count('k',30,2)==65535+500,"repeats of an unpressed key stay inert");
         }
         {
+            // Deskflow 1.26 bounded repeat compatibility (default off).
+            Config disabled;
+            disabled.deskflow_126_repeat_compat=false;
+            Harness off(disabled);
+            off.active();
+            off.session.handle(key("DKDN",'a',0,30),200);
+            rejects_with([&]{off.session.handle(dkrp_ext('a',0,7,30,""),201);},
+                         "Malformed DKRP frame","extended repeat rejected when compatibility disabled");
+            check(off.input.count('k',30,2)==0,"disabled compatibility injects no repeats");
+            off.session.handle(key("DKRP",'a',0,30,3),202);
+            check(off.input.count('k',30,2)==3,"classic 12-byte repeat still works when disabled");
+
+            Config enabled;
+            enabled.deskflow_126_repeat_compat=true;
+            Harness on(enabled);
+            on.active();
+            on.session.handle(key("DKDN",'a',0,30),200);
+            on.session.handle(dkrp_ext('a',0,7,30,""),201);
+            check(on.input.count('k',30,2)==7,"empty language suffix delivers repeat count");
+            on.session.handle(dkrp_ext('a',0,5,30,"en"),202);
+            check(on.input.count('k',30,2)==12,"two-byte language suffix ignored");
+            on.session.handle(dkrp_ext('a',0,3,30,std::string(32,'x')),203);
+            check(on.input.count('k',30,2)==15,"exactly 32 language bytes accepted");
+            rejects_with([&]{on.session.handle(dkrp_ext('a',0,3,30,std::string(33,'x')),204);},
+                         "Malformed DKRP frame","language length 33 rejected");
+            Bytes truncated=dkrp_ext('a',0,3,30,"en");
+            truncated.resize(15);
+            rejects_with([&]{on.session.handle(truncated,205);},
+                         "Malformed DKRP frame","truncated uint32 language length rejected");
+            Bytes inconsistent=dkrp_ext('a',0,3,30,"en");
+            inconsistent[15]=4; // declares 4 bytes, only 2 present
+            rejects_with([&]{on.session.handle(inconsistent,206);},
+                         "Malformed DKRP frame","declared length mismatch rejected");
+            Bytes oversized=dkrp_ext('a',0,3,30,"");
+            for(int i=15;i>=12;--i)oversized[static_cast<size_t>(i)]=0xff;
+            rejects_with([&]{on.session.handle(oversized,207);},
+                         "Malformed DKRP frame","maximum uint32 language declaration rejected");
+            Bytes trailing=dkrp_ext('a',0,3,30,"en");
+            trailing.push_back('!');
+            rejects_with([&]{on.session.handle(trailing,208);},
+                         "Malformed DKRP frame","unexpected trailing bytes rejected");
+            Bytes legacy=b("DKRP");
+            p16(legacy,'a'); p16(legacy,0); p16(legacy,3);
+            rejects_with([&]{on.session.handle(legacy,209);},
+                         "Malformed DKRP frame","10-byte protocol-1.0 repeat stays rejected");
+            on.session.handle(dkrp_ext('a',0,65535,30,"en"),210);
+            check(on.input.count('k',30,2)==65550,"full uint16 repeat count preserved with suffix");
+            on.session.handle(dkrp_ext('a',0,0,30,""),211);
+            check(on.input.count('k',30,2)==65550,"zero repeat count with suffix injects nothing");
+            on.session.handle(key("DKDN",'b',2,31),212);
+            on.session.handle(dkrp_ext('b',2,4,31,"en"),213);
+            check(on.input.count('k',31,1)==1&&on.input.count('k',31,2)==4,
+                  "extended repeat preserves key identity, modifiers and physical button");
+            on.session.handle(b("COUT"),214);
+            check(on.session.pressed()==0&&!on.session.active(),"extended repeat path keeps leave cleanup");
+            on.session.handle(dkrp_ext('a',0,9,30,"en"),215);
+            check(on.input.count('k',30,2)==65550,"inactive extended repeat discarded");
+
+            Harness unfocused(enabled);
+            unfocused.handshake();
+            unfocused.session.handle(dkrp_ext('a',0,9,30,"en"),215);
+            check(unfocused.input.events.empty()&&unfocused.session.ready()&&!unfocused.session.active(),
+                  "extended repeat before focus injects no input");
+
+            Harness fragmented(enabled);
+            fragmented.active();
+            fragmented.session.handle(key("DKDN",'a',0,30),216);
+            const Bytes wire=frame(dkrp_ext('a',0,6,30,"en"));
+            FrameDecoder decoder;
+            std::vector<Bytes> emitted;
+            for(unsigned char octet:wire){
+                auto got=decoder.feed(std::span(&octet,1));
+                emitted.insert(emitted.end(),got.begin(),got.end());
+            }
+            check(emitted.size()==1,"fragmented extended repeat reassembled");
+            fragmented.session.handle(emitted.at(0),217);
+            check(fragmented.input.count('k',30,2)==6,"fragmented extended repeat delivers count");
+            const Bytes after=frame(b("CALV"));
+            auto more=decoder.feed(after);
+            check(more.size()==1,"classic frame after extended repeat reassembled");
+            fragmented.session.handle(more.at(0),218);
+            check(fragmented.sent.size()>=3&&
+                  fragmented.sent[fragmented.sent.size()-2]==b("CALV")&&
+                  fragmented.sent.back()==b("CNOP"),
+                  "classic keepalive following extended repeat keeps wire order");
+        }
+        {
             Harness h;
             h.active(1);
             h.session.handle(key("DKDN",0xefe2,1,54),200);
@@ -1370,6 +1466,28 @@ namespace {
                   "bridge mode pairing paths and server identity roundtrip");
             bridge_config.bridge_cert_file.clear();
             rejects([&]{bridge_config.validate(false);},"bridge mode requires all pairing paths");
+        }
+        {
+            Config defaults;
+            check(!defaults.deskflow_126_repeat_compat,"deskflow 1.26 repeat compatibility defaults off");
+            check(defaults.json().dump().find("deskflow_126_repeat_compat")==std::string::npos,
+                  "disabled flag is omitted so an old daemon accepts the config");
+            Config older=Config::from_json(Json::parse(R"({"server":"192.168.1.10"})"));
+            check(!older.deskflow_126_repeat_compat,"configuration without the field defaults off");
+            Config enabled;
+            enabled.server="192.168.1.10";
+            enabled.deskflow_126_repeat_compat=true;
+            auto round=Config::from_json(Json::parse(enabled.json().dump()));
+            check(round.deskflow_126_repeat_compat&&round.json().dump()==enabled.json().dump(),
+                  "deskflow 1.26 repeat flag roundtrips through typed config");
+            rejects([&]{Config::from_json(Json::parse(R"({"deskflow_126_repeat_compat":"true"})"));},
+                    "deskflow 1.26 repeat flag rejects string");
+            rejects([&]{Config::from_json(Json::parse(R"({"deskflow_126_repeat_compat":1})"));},
+                    "deskflow 1.26 repeat flag rejects number");
+            // The shared typed parser treats JSON null as an absent field for
+            // every boolean, so this field inherits that existing behavior.
+            Config nullcase=Config::from_json(Json::parse(R"({"deskflow_126_repeat_compat":null})"));
+            check(!nullcase.deskflow_126_repeat_compat,"null flag defaults off like other booleans");
         }
         Config c;
         c.server="192.168.1.10";

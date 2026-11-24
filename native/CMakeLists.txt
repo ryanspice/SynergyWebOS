@@ -157,6 +157,8 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME native-integration COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/integration.py $<TARGET_FILE:synergy-daemon> $<TARGET_FILE:synergy-tvctl>)
     set_tests_properties(native-integration PROPERTIES TIMEOUT 45)
+    add_test(NAME native-deskflow-126-lifecycle COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/deskflow_126_lifecycle.py $<TARGET_FILE:synergy-daemon> $<TARGET_FILE:synergy-tvctl>)
+    set_tests_properties(native-deskflow-126-lifecycle PROPERTIES TIMEOUT 60)
     add_test(NAME native-bridge-tls COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/bridge_tls_integration.py $<TARGET_FILE:synergy-daemon> $<TARGET_FILE:synergy-tvctl>)
     set_tests_properties(native-bridge-tls PROPERTIES TIMEOUT 60)
     # Session recovery: one daemon process per scenario, real mTLS, synthetic

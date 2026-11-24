@@ -53,6 +53,7 @@ and companion-only changes do not bump the native version.
 | Bridge unit tests | `ctest --test-dir desktop/input-bridge/build/ci` | CI "Desktop input bridge (Linux fixtures)", 63 host checks | CI verified |
 | Bridge synthetic mTLS loopback | `python3 desktop/input-bridge/tests/proxy_loopback.py` | same CI job, 95 checks | CI verified |
 | Native + bridge end-to-end | `python3 desktop/input-bridge/tests/native_proxy_e2e.py` | CI "Native 0.4.1 (Linux host)", 14 checks | CI verified |
+| Deskflow 1.26 repeat lifecycle | `ctest -R native-deskflow-126-lifecycle` | 61 dry-run production-path checks in `.ai/evidence/dragon-d0-b2/lifecycle-direct.txt` | local verified on candidate |
 | MSVC x64 companion build | VS 2022 + vcpkg OpenSSL 3, `ctest -C Release` | CI "Desktop input bridge (MSVC x64)" | CI verified |
 | Legacy 0.3.4 web app | `scripts/build/build.ps1`, `tests/lib/Run-Tests.ps1` | CI "Legacy web build + test" | CI verified (migration source only) |
 | Target ARM32 / IPK | cross-build, `audit-stage.py`, `ares-package` | dated 0.4.1 record in `native/docs/INPUT-0.4.1.md` | DATED - not re-run for current source |
