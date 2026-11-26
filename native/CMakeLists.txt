@@ -115,6 +115,32 @@ install(PROGRAMS scripts/provision-root.sh DESTINATION scripts)
 include(CTest)
 if(BUILD_TESTING)
   if(NOT CMAKE_CROSSCOMPILING)
+    # LS2 lifecycle fixtures run the production transport over a
+    # fake Luna/GLib DSO. The fake is named with the platform sonames through
+    # links, so production keeps dlopening unchanged.
+    option(SYNERGY_ENABLE_LS2_TESTS "Host LS2 lifecycle fixtures over a fake platform runtime" OFF)
+    if(SYNERGY_ENABLE_LS2_TESTS)
+      find_package(PkgConfig REQUIRED)
+      pkg_check_modules(GLIB REQUIRED glib-2.0)
+      add_library(fake_platform SHARED tests/fake_runtime/fake_platform.cpp)
+      target_include_directories(fake_platform PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests/shim ${GLIB_INCLUDE_DIRS})
+      target_link_options(fake_platform PRIVATE "-Wl,-soname,libfake-platform.so.0")
+      strict(fake_platform)
+      add_custom_command(TARGET fake_platform POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E create_symlink $<TARGET_FILE_NAME:fake_platform>
+                $<TARGET_FILE_DIR:fake_platform>/libluna-service2.so.3
+        COMMAND ${CMAKE_COMMAND} -E create_symlink $<TARGET_FILE_NAME:fake_platform>
+                $<TARGET_FILE_DIR:fake_platform>/libglib-2.0.so.0
+        VERBATIM)
+      add_executable(ls2_transport_lifecycle tests/ls2_transport_lifecycle.cpp src/ls2_transport.cpp)
+      target_include_directories(ls2_transport_lifecycle PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests/shim ${GLIB_INCLUDE_DIRS})
+      target_link_libraries(ls2_transport_lifecycle PRIVATE synergy_core fake_platform ${CMAKE_DL_LIBS})
+      strict(ls2_transport_lifecycle)
+      add_test(NAME native-ls2-transport COMMAND ls2_transport_lifecycle)
+      add_test(NAME native-ls2-unregister-failure COMMAND ls2_transport_lifecycle unregister-failure)
+      set_tests_properties(native-ls2-transport native-ls2-unregister-failure PROPERTIES TIMEOUT 60
+        ENVIRONMENT "LD_LIBRARY_PATH=$<TARGET_FILE_DIR:fake_platform>")
+    endif()
     add_executable(synergy-client-regressions tests/client_regressions.cpp)
     target_link_libraries(synergy-client-regressions PRIVATE synergy_core)
     target_link_options(synergy-client-regressions PRIVATE -Wl,--wrap=recv -Wl,--wrap=poll)
