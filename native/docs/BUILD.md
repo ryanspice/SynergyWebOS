@@ -26,6 +26,18 @@ The private fixture directory is temporary Linux filesystem scratch for Unix
 sockets and 0600 pairing fixtures. Do not put it on a Windows/DrvFS mount or
 retain generated pairing keys in source archives.
 
+For the optional host-only LS2 lifecycle tests, install `pkg-config` and GLib
+development headers. Populate an include directory with the five paths in
+[`ls2-headers.sha256`](../tests/ls2-headers.sha256), from the official public
+include trees for [LS2 `5bc38aa`](https://github.com/webosose/luna-service2/tree/5bc38aa348b35f5799f1bf9ed7c6cb513bc5f702/include/public)
+and [libpbnjson `eb518b7`](https://github.com/webosose/libpbnjson/tree/eb518b7a0c4706c9191de069992ae49812fc4fbc/include/public).
+Configure with `-DSYNERGY_ENABLE_LS2_TESTS=ON` and
+`-DSYNERGY_LS2_TEST_INCLUDE_DIR=/absolute/path/to/headers`. CMake checks each
+file against the manifest before compiling the transport and the fake runtime.
+Run `ctest --test-dir <build> -R '^native-ls2-' --output-on-failure`. No Luna bus
+is used; this option does not enable LS2 in the TV build or substitute for target
+ABI checks.
+
 Host fallback ABI declarations are retained from Spice Home for environments
 with runtime libraries but no development headers. A target build rejects this
 fallback. Prefer actual SDL/FreeType development headers on local desktops too.

@@ -5,23 +5,26 @@
 // deduplicates them and the fixture shares one instance with the production
 // code that dlopens them. The fixture links this object and drives it through
 // the fake_* control API; production code always runs unmodified.
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <map>
 #include <mutex>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <glib.h>
 #include <luna-service2/lunaservice.h>
 
 extern "C" {
-void fake_set_method(LSMethodFunc);
-LSMethodFunc fake_method_function();
+void fake_set_method(LSMethodFunction);
+LSMethodFunction fake_method_function();
 }
 
 namespace {
@@ -34,18 +37,26 @@ struct Source {
     bool attached = false;
 };
 struct Call {
-    LSMessageToken token = 0;
+    LSMessageToken token = LSMESSAGE_TOKEN_INVALID;
+    LSHandle* handle = nullptr;
     LSFilterFunc filter = nullptr;
     void* data = nullptr;
     bool cancelled = false;
     bool reply_queued = false;
+    std::string uri;
     std::string payload;
+};
+struct PendingReply {
+    size_t index = 0;
+    std::string payload;
+    int paired_timer = 0;
+    bool timer_first = false;
 };
 struct FakeLoop { GMainContext* context = nullptr; };
 struct Message {
     std::string sender;
     std::string payload;
-    int refs = 1;
+    std::atomic<int> refs{1};
 };
 
 std::mutex mutex;
@@ -54,13 +65,14 @@ std::map<int, Source> sources;
 std::deque<int> idle_queue;
 std::deque<int> timer_queue;
 std::deque<int> signal_queue;
-std::deque<std::pair<size_t, std::string>> pending_replies;
+std::deque<PendingReply> pending_replies;
 std::vector<Call> calls;
 std::vector<std::string> replies;
 std::vector<std::pair<const char*, void*>> categories;
 std::string reply_text;
+std::string paired_dispatch_order;
 int next_source = 1;
-int next_token = 1;
+LSMessageToken next_token = 1;
 int unregister_calls = 0;
 int attach_calls = 0;
 int register_calls = 0;
@@ -95,6 +107,41 @@ bool dispatch(int id, bool erase_after) {
     }
     return true;
 }
+
+bool dispatch_reply(PendingReply& pending) {
+    LSHandle* handle = nullptr;
+    LSFilterFunc filter = nullptr;
+    void* data = nullptr;
+    {
+        std::lock_guard lock(mutex);
+        auto& call = calls[pending.index];
+        handle = call.handle;
+        filter = std::exchange(call.filter, nullptr);
+        data = std::exchange(call.data, nullptr);
+    }
+    if (!filter) return false;
+    // Consume the one-shot before invoking it. The callback borrows the
+    // dispatcher's message reference unless it explicitly takes its own.
+    auto* message = reinterpret_cast<LSMessage*>(new Message{"", std::move(pending.payload)});
+    filter(handle, message, data);
+    LSMessageUnref(message);
+    return true;
+}
+
+bool queue_reply(int index, const char* payload, bool pair_timer, bool timer_first) {
+    {
+        std::lock_guard lock(mutex);
+        if (index < 0 || static_cast<size_t>(index) >= calls.size()) return false;
+        auto& call = calls[static_cast<size_t>(index)];
+        if (!call.filter || call.cancelled || call.reply_queued || (pair_timer && timer_queue.empty())) return false;
+        const int timer = pair_timer ? timer_queue.front() : 0;
+        pending_replies.push_back({static_cast<size_t>(index), payload, timer, timer_first});
+        if (pair_timer) timer_queue.pop_front();
+        call.reply_queued = true;
+    }
+    work_ready.notify_all();
+    return true;
+}
 }  // namespace
 
 extern "C" {
@@ -111,6 +158,7 @@ void fake_reset() {
     replies.clear();
     categories.clear();
     reply_text.clear();
+    paired_dispatch_order.clear();
     next_source = 1;
     next_token = 1;
     unregister_calls = attach_calls = register_calls = cancel_calls = 0;
@@ -167,20 +215,21 @@ std::string fake_call_payload(int index) {
     std::lock_guard lock(mutex);
     return static_cast<size_t>(index) < calls.size() ? calls[static_cast<size_t>(index)].payload : std::string();
 }
+std::string fake_call_uri(int index) {
+    std::lock_guard lock(mutex);
+    return static_cast<size_t>(index) < calls.size() ? calls[static_cast<size_t>(index)].uri : std::string();
+}
+std::string fake_paired_dispatch_order() { std::lock_guard lock(mutex); return paired_dispatch_order; }
 std::string fake_last_reply() { std::lock_guard lock(mutex); return replies.empty() ? std::string() : replies.back(); }
 
 // Queue a reply for the transport worker's context (0 = oldest call).
 bool fake_deliver(int index, const char* payload) {
-    {
-        std::lock_guard lock(mutex);
-        if (index < 0 || static_cast<size_t>(index) >= calls.size()) return false;
-        auto& call = calls[static_cast<size_t>(index)];
-        if (!call.filter || call.cancelled || call.reply_queued) return false;
-        call.reply_queued = true;
-        pending_replies.emplace_back(static_cast<size_t>(index), payload);
-    }
-    work_ready.notify_all();
-    return true;
+    return queue_reply(index, payload, false, false);
+}
+
+// Mark both sources ready atomically. They run before one iteration returns.
+bool fake_deliver_with_timer(int index, const char* payload, bool timer_first) {
+    return queue_reply(index, payload, true, timer_first);
 }
 
 // Make the oldest timeout runnable on the transport worker's context.
@@ -221,7 +270,7 @@ bool fake_raise_signal() {
 
 // Inject an incoming service message and return the method's reply text.
 std::string fake_inject(const char* sender, const char* payload) {
-    LSMethodFunc method = fake_method_function();
+    LSMethodFunction method = fake_method_function();
     void* data = nullptr;
     {
         std::lock_guard lock(mutex);
@@ -252,65 +301,72 @@ void fake_quit_loop() {
 }
 
 // ---- fake Luna Service2 ---------------------------------------------------
-gboolean LSErrorInit(LSError* error) {
-    if (!error) return FALSE;
-    error->message = nullptr;
-    error->name = nullptr;
-    return TRUE;
+bool LSErrorInit(LSError* error) {
+    if (!error) return false;
+    *error = {};
+    return true;
 }
-gboolean LSErrorFree(LSError*) { return TRUE; }
-void set_error(LSError* error, const char* text) { if (error) error->message = text; }
+void LSErrorFree(LSError* error) {
+    if (!error) return;
+    std::free(error->message);
+    *error = {};
+}
+static void set_error(LSError* error, const char* text) {
+    if (!error || error->error_code) return;
+    error->error_code = -1;
+    error->message = strdup(text);
+}
 
-gboolean LSRegister(const char*, LSHandle** handle, LSError* error) {
+bool LSRegister(const char*, LSHandle** handle, LSError* error) {
     std::lock_guard lock(mutex);
     ++register_calls;
     if (fail_register) {
         set_error(error, "fake register failure");
-        return FALSE;
+        return false;
     }
     *handle = reinterpret_cast<LSHandle*>(2);
-    return TRUE;
+    return true;
 }
-gboolean LSUnregister(LSHandle*, LSError* error) {
+bool LSUnregister(LSHandle*, LSError* error) {
     std::unique_lock lock(mutex);
     ++unregister_calls;
     work_ready.wait(lock, [] { return !hold_unregister; });
     for (const auto& call : calls) if (call.filter) ++retained_at_unregister;
     if (fail_unregister) {
         set_error(error, "fake unregister failure");
-        return FALSE;
+        return false;
     }
     pending_replies.clear();
     for (auto& call : calls) {
         call.filter = nullptr;
         call.data = nullptr;
     }
-    return TRUE;
+    return true;
 }
-gboolean LSRegisterCategory(LSHandle*, const char* name, LSMethod* methods, void*, void*, LSError*) {
+bool LSRegisterCategory(LSHandle*, const char* name, LSMethod* methods, LSSignal*, LSProperty*, LSError*) {
     if (methods && methods->function) fake_set_method(methods->function);
     std::lock_guard lock(mutex);
     categories.push_back({name, nullptr});
-    return TRUE;
+    return true;
 }
-gboolean LSCategorySetData(LSHandle*, const char* name, void* data, LSError*) {
+bool LSCategorySetData(LSHandle*, const char* name, void* data, LSError*) {
     std::lock_guard lock(mutex);
     for (auto& entry : categories)
         if (std::strcmp(entry.first, name) == 0) {
             entry.second = data;
-            return TRUE;
+            return true;
         }
     categories.push_back({name, data});
-    return TRUE;
+    return true;
 }
-gboolean LSGmainContextAttach(LSHandle*, GMainContext*, LSError* error) {
+bool LSGmainContextAttach(LSHandle*, GMainContext*, LSError* error) {
     std::lock_guard lock(mutex);
     ++attach_calls;
     if (fail_attach) {
         set_error(error, "fake attach failure");
-        return FALSE;
+        return false;
     }
-    return TRUE;
+    return true;
 }
 const char* LSMessageGetSenderServiceName(LSMessage* message) {
     return static_cast<Message*>(static_cast<void*>(message))->sender.c_str();
@@ -318,51 +374,47 @@ const char* LSMessageGetSenderServiceName(LSMessage* message) {
 const char* LSMessageGetPayload(LSMessage* message) {
     return static_cast<Message*>(static_cast<void*>(message))->payload.c_str();
 }
-gboolean LSMessageReply(LSHandle*, LSMessage*, const char* text, LSError* error) {
+bool LSMessageReply(LSHandle*, LSMessage*, const char* text, LSError* error) {
     std::lock_guard lock(mutex);
     if (fail_reply) {
         set_error(error, "fake reply failure");
-        return FALSE;
+        return false;
     }
     reply_text = text ? text : "";
     replies.push_back(reply_text);
-    return TRUE;
+    return true;
 }
-LSMessage* LSMessageRef(LSMessage* message) {
+void LSMessageRef(LSMessage* message) {
     ++static_cast<Message*>(static_cast<void*>(message))->refs;
-    return message;
 }
-LSMessage* LSMessageUnref(LSMessage* message) {
+void LSMessageUnref(LSMessage* message) {
     auto* m = static_cast<Message*>(static_cast<void*>(message));
-    if (!m) return message;
-    if (--m->refs <= 0) {
-        delete m;
-        return nullptr;
-    }
-    return message;
+    if (m && --m->refs == 0) delete m;
 }
-gboolean LSCallOneReply(LSHandle*, const char*, const char* payload, LSFilterFunc filter, void* data,
-                        LSMessageToken* token, LSError* error) {
+bool LSCallOneReply(LSHandle* handle, const char* uri, const char* payload, LSFilterFunc filter, void* data,
+                    LSMessageToken* token, LSError* error) {
     std::lock_guard lock(mutex);
     if (fail_submission) {
         set_error(error, "fake submission failure");
-        return FALSE;
+        return false;
     }
     if (!filter || !token) {
         set_error(error, "fake call misused");
-        return FALSE;
+        return false;
     }
     Call call;
-    call.token = static_cast<LSMessageToken>(next_token++);
+    call.token = next_token++;
+    call.handle = handle;
     call.filter = filter;
     call.data = data;
-    calls.push_back(call);
-    calls.back().payload = payload ? payload : "";
-    *token = call.token;
+    call.uri = uri ? uri : "";
+    call.payload = payload ? payload : "";
+    calls.push_back(std::move(call));
+    *token = calls.back().token;
     work_ready.notify_all();
-    return TRUE;
+    return true;
 }
-gboolean LSCallCancel(LSHandle*, LSMessageToken token, LSError* error) {
+bool LSCallCancel(LSHandle*, LSMessageToken token, LSError* error) {
     std::lock_guard lock(mutex);
     ++cancel_calls;
     for (auto& call : calls) {
@@ -376,12 +428,12 @@ gboolean LSCallCancel(LSHandle*, LSMessageToken token, LSError* error) {
         } else {
             call.reply_queued = true; // Disallow any subsequent driver delivery.
         }
-        if (!fail_cancel) return TRUE;
+        if (!fail_cancel) return true;
         set_error(error, "fake cancel send failure");
-        return FALSE;
+        return false;
     }
     set_error(error, "fake call no longer registered");
-    return FALSE;
+    return false;
 }
 
 // ---- fake GLib ------------------------------------------------------------
@@ -392,32 +444,33 @@ GMainContext* g_main_context_new() {
 }
 void g_main_context_unref(GMainContext*) { std::lock_guard lock(mutex); --contexts; }
 gboolean g_main_context_iteration(GMainContext*, gboolean may_block) {
-    LSFilterFunc filter = nullptr;
-    void* data = nullptr;
-    Message message;
+    PendingReply pending;
+    bool reply_ready = false;
     int source = 0;
     {
         std::unique_lock lock(mutex);
         if (may_block) work_ready.wait(lock, [] { return !pending_replies.empty() || !idle_queue.empty(); });
         if (!pending_replies.empty()) {
-            auto [index, payload] = std::move(pending_replies.front());
+            pending = std::move(pending_replies.front());
             pending_replies.pop_front();
-            auto& call = calls[index];
-            filter = call.filter;
-            data = call.data;
-            call.filter = nullptr;
-            call.data = nullptr;
-            message.payload = std::move(payload);
+            reply_ready = true;
         } else if (!idle_queue.empty()) {
             source = idle_queue.front();
             idle_queue.pop_front();
         }
     }
-    if (filter) {
-        filter(reinterpret_cast<LSHandle*>(1), reinterpret_cast<LSMessage*>(&message), data);
-        return TRUE;
-    }
-    return source != 0 && dispatch(source, false);
+    if (!reply_ready) return source != 0 && dispatch(source, false);
+    if (!pending.paired_timer) return dispatch_reply(pending);
+
+    // Model real GLib's dispatch of two ready, same-priority sources. Run the
+    // production callbacks on the owning thread and trace actual invocations.
+    std::string order;
+    if (pending.timer_first && dispatch(pending.paired_timer, false)) order += 'T';
+    if (dispatch_reply(pending)) order += 'R';
+    if (!pending.timer_first && dispatch(pending.paired_timer, false)) order += 'T';
+    std::lock_guard lock(mutex);
+    paired_dispatch_order += order;
+    return !order.empty();
 }
 GMainLoop* g_main_loop_new(GMainContext* context, gboolean) {
     auto* loop = new FakeLoop();
@@ -483,7 +536,7 @@ void g_source_unref(GSource* source) {
 }  // extern "C"
 
 namespace {
-LSMethodFunc g_method = nullptr;
+LSMethodFunction g_method = nullptr;
 }
-extern "C" void fake_set_method(LSMethodFunc function) { g_method = function; }
-extern "C" LSMethodFunc fake_method_function() { return g_method; }
+extern "C" void fake_set_method(LSMethodFunction function) { g_method = function; }
+extern "C" LSMethodFunction fake_method_function() { return g_method; }

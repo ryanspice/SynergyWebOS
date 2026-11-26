@@ -5,6 +5,7 @@
 // timeouts and cancellation are driven explicitly, so no test sleeps to imitate
 // a clock.
 #include "synergy/ls2_transport.hpp"
+#include <array>
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
@@ -40,9 +41,12 @@ int fake_idle_count();
 int fake_cancelled_count();
 int fake_reply_count();
 bool fake_deliver(int index, const char* payload);
+bool fake_deliver_with_timer(int index, const char* payload, bool timer_first);
 bool fake_run_timer();
 bool fake_iterate_idle();
 std::string fake_call_payload(int index);
+std::string fake_call_uri(int index);
+std::string fake_paired_dispatch_order();
 }
 
 namespace {
@@ -204,8 +208,7 @@ void late_reply_after_timeout() {
     check(runner.await_done(), "request finished on the deadline");
     check(fake_unregister_calls() == 0 && fake_cancelled_count() == 1,
           "timeout cancels the token while the worker still owns its connection");
-    // The callback data lived on the request stack; the token was cancelled, so
-    // a late reply must not be delivered to it.
+    // The cancelled token must not dispatch to the released request state.
     check(!fake_deliver(0, "{\"ok\":true,\"late\":true}"), "a late reply is dropped after the cancel");
     runner.join();
     check(contains(runner.result, "deadline"), "late reply does not replace the timeout result");
@@ -339,6 +342,69 @@ void deadline_fires_after_reply_is_ignored() {
     check(runner.await_done(), "reply completes the request");
     runner.join();
     check(!fake_run_timer(), "the deadline source is gone once the reply arrived");
+}
+
+void co_dispatched_deadline_preserves_connection() {
+    fake_reset();
+    constexpr auto endpoint = "luna://dev.canopy.synergywebos.control/control/request";
+    constexpr std::array ops{"status", "status", "stop"};
+    std::array<std::string, ops.size()> results;
+    std::array<std::string, ops.size()> errors;
+    std::atomic<bool> finished{false};
+    std::thread worker([&] {
+        for (size_t i = 0; i < ops.size(); ++i) {
+            try {
+                results[i] = synergy::ls2_request(object_request(ops[i]), 1000).dump();
+            } catch (const std::exception& e) {
+                errors[i] = e.what();
+            }
+        }
+        finished = true;
+    });
+
+    // Synthetic control endpoint: handle only the actual routed request and
+    // change its input state only on receipt of a valid Stop. No sockets/bus.
+    std::array<bool, ops.size()> answered{};
+    bool running = true;
+    int stop_requests = 0;
+    for (int index = 0; index < static_cast<int>(ops.size()); ++index) {
+        for (int i = 0; i < 2000 && !finished && fake_call_count() <= index; ++i)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        if (fake_call_count() <= index) break;
+
+        const auto payload = fake_call_payload(index);
+        const bool routed = fake_call_uri(index) == endpoint && payload == object_request(ops[index]).dump();
+        if (routed && std::string_view(ops[index]) == "stop") {
+            ++stop_requests;
+            running = false;
+        }
+        const char* reply = !routed ? "{\"ok\":false}" :
+            (running ? "{\"ok\":true,\"running\":true}" : "{\"ok\":true,\"running\":false}");
+        const bool delivered = index < 2 ? fake_deliver_with_timer(index, reply, index == 0) : fake_deliver(index, reply);
+        answered[index] = routed && delivered;
+        if (!delivered) fake_run_timer();
+    }
+    worker.join(); // CTest bounds the process even if the transport stops making progress.
+    const auto order = fake_paired_dispatch_order();
+    std::cout << "paired dispatch=" << order << " cancels=" << fake_cancel_calls()
+              << " registrations=" << fake_register_calls() << " calls=" << fake_call_count()
+              << " endpoint_stops=" << stop_requests << '\n';
+    for (size_t i = 0; i < ops.size(); ++i) {
+        if (!errors[i].empty()) std::cout << "request " << i << " (" << ops[i] << "): " << errors[i] << '\n';
+    }
+    check(answered[0] && answered[1], "synthetic control endpoint receives and answers both status requests");
+    check(order.starts_with("TR"), "timer then consumed one-shot reply ran in one iteration");
+    check(errors[0].empty() && results[0] == synergy::failure("LS2 control deadline exceeded").dump(),
+          "timer-first returns the timeout, not the late success");
+    check(fake_cancel_calls() == 0, "do not cancel a token whose one-shot callback already ran");
+    check(order == "TRRT" && errors[1].empty() && results[1] == "{\"ok\":true,\"running\":true}",
+          "next status succeeds on the same worker; reply-first keeps the reply");
+    check(answered[2] && stop_requests == 1 && !running && errors[2].empty() &&
+          results[2] == "{\"ok\":true,\"running\":false}",
+          "Stop reaches the synthetic control endpoint and returns its acknowledgement");
+    check(fake_register_calls() == 1 && fake_attach_calls() == 1 && fake_unregister_calls() == 1 &&
+          fake_active_calls() == 0 && fake_source_count() == 0 && fake_context_count() == 0,
+          "all calls reuse one connection, then owner teardown releases it");
 }
 
 // A batch of sequential requests issued by one thread, so a thread_local
@@ -522,6 +588,11 @@ long open_fds() {
 int main(int argc, char** argv) {
     if (argc == 2 && std::string_view(argv[1]) == "unregister-failure") {
         unregister_failure_blocks_further_work();
+        std::cout << "checks=" << checks << " failures=" << failures << '\n';
+        return failures ? 1 : 0;
+    }
+    if (argc == 2 && std::string_view(argv[1]) == "co-dispatch") {
+        co_dispatched_deadline_preserves_connection();
         std::cout << "checks=" << checks << " failures=" << failures << '\n';
         return failures ? 1 : 0;
     }

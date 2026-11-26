@@ -12,10 +12,14 @@ struct Call {
     GSource* timer=nullptr;
     LSMessageToken token=LSMESSAGE_TOKEN_INVALID;
     State state=State::Waiting;
+    bool reply_completed=false;
     Json result;
     explicit Call(Ls2Runtime& runtime):api(runtime){}
     static bool reply(LSHandle*,LSMessage* message,void* data)noexcept{
         auto& call=*static_cast<Call*>(data);
+        // One iteration can dispatch the deadline and then the one-shot reply.
+        // The reply consumes the registration even if the timeout already won.
+        call.reply_completed=true;
         if(call.state!=State::Waiting)return true;
         try{
             const char* raw=call.api.LSMessageGetPayload_(message);
@@ -103,13 +107,13 @@ public:
         if(retired_||!connection_||!connection_->active)return;
         auto& connection=*connection_;
         auto& call=*connection.active;
-        const bool replied=std::exchange(call.state,Call::State::Retiring)==Call::State::Replied;
+        call.state=Call::State::Retiring;
         auto& api=connection.api;
         if(auto* timer=std::exchange(call.timer,nullptr)){
             api.g_source_destroy_(timer);
             api.g_source_unref_(timer);
         }
-        if(!replied&&call.token!=LSMESSAGE_TOKEN_INVALID){
+        if(!call.reply_completed&&call.token!=LSMESSAGE_TOKEN_INVALID){
             bool confirmed;
             {
                 Ls2Error error(api);
