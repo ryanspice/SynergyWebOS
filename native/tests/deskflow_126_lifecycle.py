@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""D0-B2 production-path dry-run lifecycle for bounded Deskflow 1.26 repeats.
+"""D0-B3 production-path dry-run lifecycle for bounded Deskflow 1.26 repeats.
 
 Real daemon + real CLI + real Client/Session, synthetic TCP server advertising
 classic protocol 1.8. No real input device, no Dragon, no network service.
@@ -63,6 +63,28 @@ def rpc(root: Path, op: str, **fields):
         count, = struct.unpack("!I", receive(sock, 4))
         return json.loads(receive(sock, count))
 
+def cli(root: Path, *args: str) -> dict:
+    result = subprocess.run(
+        [CTL, "--runtime-dir", str(root), *args],
+        text=True, capture_output=True, timeout=5)
+    check(result.returncode == 0,
+          "CLI %s failed (exit %d): %s" %
+          (args[0] if args else "request", result.returncode,
+           (result.stdout + result.stderr).strip()))
+    try:
+        return json.loads(result.stdout)
+    except json.JSONDecodeError as error:
+        raise AssertionError("CLI %s returned non-JSON output: %r" %
+                             (args[0] if args else "request", result.stdout)) from error
+
+def configure_cli(root: Path, config: dict) -> dict:
+    request = root / "config-request.json"
+    request.write_text(json.dumps(config), encoding="utf-8")
+    os.chmod(request, 0o600)
+    response = cli(root, "configure", "--file", str(request))
+    check(response.get("ok") is True, "CLI configure accepted")
+    return response
+
 def connect_peer(peer: socket.socket, name: str = "native-test"):
     peer.settimeout(3)
     hello = b"Synergy" + struct.pack("!HH", 1, 8)  # advertise classic 1.8
@@ -110,7 +132,7 @@ def main() -> None:
             # --- enabled: extended repeat succeeds, lifecycle stays healthy ---
             enabled = dict(base, server="127.0.0.1", port=port, name="native-test",
                            idle_timeout_ms=4000, deskflow_126_repeat_compat=True)
-            check(rpc(root, "configure", config=enabled)["ok"], "configure with compatibility enabled")
+            configure_cli(root, enabled)
             check(rpc(root, "start", once=True)["ok"], "start accepted")
             peer, _ = listener.accept()
             with peer:
@@ -128,13 +150,13 @@ def main() -> None:
                 check(packet(peer) == b"CNOP", "leave acknowledged")
                 state = wait(lambda: (s if (s := client_snapshot(root))["state"] == "connected" else None))
                 check(state["input_events"] >= after + 2, "key up and COUT release held input")
-                check(rpc(root, "stop")["ok"], "stop accepted")
+                check(cli(root, "stop").get("ok") is True, "CLI Stop accepted")
             wait(lambda: not client_snapshot(root)["running"])
             print("PASS enabled lifecycle")
 
             # --- disabled: extended repeat closes the real session ---
             disabled = dict(enabled, deskflow_126_repeat_compat=False)
-            check(rpc(root, "configure", config=disabled)["ok"], "configure with compatibility disabled")
+            configure_cli(root, disabled)
             check(rpc(root, "start", once=True)["ok"], "restart accepted")
             peer, _ = listener.accept()
             with peer:
@@ -162,7 +184,7 @@ def main() -> None:
             print("PASS disabled-close lifecycle")
 
             # --- enabled but malformed: length 33 closes the real session ---
-            check(rpc(root, "configure", config=enabled)["ok"], "re-enable compatibility")
+            configure_cli(root, enabled)
             check(rpc(root, "start", once=True)["ok"], "start for malformed case")
             peer, _ = listener.accept()
             with peer:
@@ -187,17 +209,33 @@ def main() -> None:
             print("PASS malformed-close lifecycle")
 
             # --- Stop during deferred repeat work ---
-            check(rpc(root, "start", once=True)["ok"], "start for cancellation case")
+            check(cli(root, "restart", "--once").get("ok") is True,
+                  "CLI Restart accepted for cancellation case")
             peer, _ = listener.accept()
             with peer:
                 connect_peer(peer)
-                send(peer, dkrp_ext(ord("a"), 3, 2000, 30, b"en"))
+                requested = 65535
+                before_stop = int(client_snapshot(root)["input_events"])
+                send(peer, dkrp_ext(ord("a"), 3, requested, 30, b"en"))
+                # CNOP proves that the extended frame was accepted. It does not
+                # by itself prove that the whole repeat batch is still pending.
+                check(packet(peer) == b"CNOP", "extended repeat accepted before Stop")
+                started = wait(lambda: (count if (count := int(client_snapshot(root)["input_events"])) > before_stop else None))
+                check(started - before_stop < requested,
+                      "repeat work is observably in progress before Stop")
                 began = time.monotonic()
-                check(rpc(root, "stop")["ok"], "Stop accepted during deferred repeats")
+                stop_result = cli(root, "stop")
+                check(stop_result.get("ok") is True, "CLI Stop accepted during deferred repeats")
                 elapsed = time.monotonic() - began
                 check(elapsed < 2.0, "Stop completes promptly during deferred repeats (%.3fs)" % elapsed)
             wait(lambda: not client_snapshot(root)["running"])
-            print("PASS cancellation lifecycle")
+            stopped = int(client_snapshot(root)["input_events"])
+            time.sleep(0.2)
+            settled = int(client_snapshot(root)["input_events"])
+            check(settled - stopped <= 1, "no repeat burst continues after Stop")
+            check(daemon.poll() is None, "daemon survives Stop during deferred repeats")
+            print("PASS cancellation lifecycle requested=%d events_before_stop=%d events_started=%d stop_seconds=%.6f" %
+                  (requested, before_stop, started - before_stop, elapsed))
         finally:
             if daemon.poll() is None:
                 daemon.terminate()
