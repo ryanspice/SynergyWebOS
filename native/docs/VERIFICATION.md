@@ -5,6 +5,11 @@ For the current candidate's build, loopback and capability results, read
 scope and limits of their original runs; they are not current missing-feature
 claims when a later section supersedes them.
 
+The optional default-off Deskflow 1.26 repeat option has a separate maintained
+[rollout and rollback contract](DESKFLOW-126-COMPATIBILITY.md). Mixed-version
+host evidence does not authorize enabling it in an installed product or
+downgrading while its field remains enabled.
+
 For the later ARM package, actual jailed UI/LS2 execution and input-discovery
 evidence, read [the dated TV execution record](TV-EXECUTION.md). The original
 host-only sections below retain the limits of their own runs. Cursor visibility,
@@ -526,4 +531,45 @@ Baseline `8379be9` fails the production-timed `backoff-duration-over-window`
 controls; the fixed build passes 34/34 Release and 33/33 ASan/UBSan with leak
 detection. Recovery stays host-only: sleep/wake, DAC restart, physical
 controller and live server behavior remain unverified.
+
+## D0-B3 compatibility closure — November 27, 2026
+
+The default-off Deskflow 1.26 repeat candidate was independently reviewed on
+November 24 and rebased for this closure pass onto `origin/main` `c2ee281`.
+The parser and production configuration implementation were not broadened.
+The closure added the maintained [compatibility rollout and rollback
+contract](DESKFLOW-126-COMPATIBILITY.md), a stronger lifecycle fixture and
+disposable old/new-component compatibility and recovery evidence.
+
+Fresh WSL `WebOSBuild` results for the rebased candidate:
+
+| Check | Result |
+|---|---|
+| Strict Release (`-DCMAKE_BUILD_TYPE=Release -DSYNERGY_STRICT=ON`) | 35/35 CTest passed |
+| Canonical UI-off ASan/UBSan (`-DCMAKE_BUILD_TYPE=Debug -DSYNERGY_STRICT=ON -DSYNERGY_SANITIZE=ON -DSYNERGY_BUILD_UI=OFF`) | 34/34 CTest passed with `ASAN_OPTIONS=detect_leaks=1` |
+| Native core, Release and canonical sanitizer | 407 assertions plus 2,000 malformed-packet cases in both builds |
+| Deskflow repeat lifecycle, Release and canonical sanitizer | 72 checks passed in both builds; the fixture uses the real daemon and CLI, observes accepted extended-repeat work, and verifies bounded Stop/cleanup |
+| Extra UI-on sanitizer investigation | candidate and untouched baseline `c7bfdef` each exit 8 on the same 1,032-byte `libdbus` leak; no suppression was used |
+| Bridge wire and relevant E2E regressions | bridge CTest, synthetic mTLS loopback, native+bridge E2E and sustained arbitration fixture passed |
+
+The D0-B2 snapshot on baseline `c7bfdef` recorded 16/16 strict Release and
+15/15 canonical UI-off ASan/UBSan CTest. Those dated results remain valid for
+that inventory. The current 35/35 and 34/34 totals reflect the 19 recovery
+cases added on `origin/main`; the two inventories are deliberately not
+conflated.
+
+Actual baseline/candidate disposable probes established the supported contract:
+the old and new UIs accept the new daemon while the field is absent; an old UI
+rejects the enabled field; the new daemon saves and explicitly activates the
+enabled value; a freshly loaded upgraded UI preserves it on Save; and the new
+daemon omits the field before the old daemon and UI are started. The offline
+recovery fixture preserved a mode-0600 original, removed only the known field
+from a reviewed copy, validated it with the old daemon, retained ownership and
+mode through atomic replacement, and stopped on a preserved unknown field
+without installing it.
+
+These are host-only dry-run and disposable-fixture results. No Dragon binary,
+live Synergy server, TV, uinput, physical input, installed configuration,
+deployment or publication was exercised. Physical TV/input acceptance and the
+owner-gated enablement sequence remain separate.
 

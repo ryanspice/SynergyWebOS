@@ -17,9 +17,9 @@ export SYNERGY_TEST_POSIX_ROOT="$fixture_root" TMPDIR="$fixture_root"
 cmake -S . -B build/desktop -G Ninja -DCMAKE_BUILD_TYPE=Release -DSYNERGY_STRICT=ON
 cmake --build build/desktop --parallel 4
 ctest --test-dir build/desktop --output-on-failure
-cmake -S . -B build/asan -G Ninja -DCMAKE_BUILD_TYPE=Debug -DSYNERGY_SANITIZE=ON -DSYNERGY_BUILD_UI=OFF
+cmake -S . -B build/asan -G Ninja -DCMAKE_BUILD_TYPE=Debug -DSYNERGY_STRICT=ON -DSYNERGY_SANITIZE=ON -DSYNERGY_BUILD_UI=OFF
 cmake --build build/asan --parallel 4
-ctest --test-dir build/asan --output-on-failure
+ASAN_OPTIONS=detect_leaks=1 ctest --test-dir build/asan --output-on-failure
 ```
 
 The private fixture directory is temporary Linux filesystem scratch for Unix

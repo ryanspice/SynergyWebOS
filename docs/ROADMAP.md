@@ -83,7 +83,8 @@ strict warnings or the fail-closed budgets.
 - Synergy 4 Dragon gate D0: in an isolated dry run with "Allow Synergy 1
   computers", capture the port-24800 handshake to determine plaintext vs TLS.
   Defensive `DKRP` parsing was closed on host 2026-11-23 by a bounded,
-  default-off `deskflow_126_repeat_compat` option (see
+  default-off `deskflow_126_repeat_compat` option (see the maintained
+  [compatibility contract](../native/docs/DESKFLOW-126-COMPATIBILITY.md) and
   `.ai/outbox/dragon-d0-b2/`); live Dragon confirmation remains owner-gated.
 - Cold boot, autostart, sleep/wake, soak. Do not treat 0.4.0 pointer acceptance
   as 0.4.1/0.4.2 input acceptance.

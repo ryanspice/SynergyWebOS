@@ -124,6 +124,13 @@ the input backend is created. Pairing keys are not part of the IPK. A GUI-only
 upgrade is insufficient: the private daemon must also be upgraded before using
 the new configuration. The existing LS2 endpoint/permissions do not widen.
 
+The optional Deskflow 1.26 repeat-compatibility flag follows the same private
+component-upgrade boundary. It is default-off, and the daemon plus every UI or
+status consumer that parses its configuration must be upgraded before enablement.
+Use the maintained [Deskflow 1.26 compatibility rollout and rollback
+contract](DESKFLOW-126-COMPATIBILITY.md); do not weaken unknown-field
+validation or downgrade while the field remains enabled.
+
 Direct classic server operation is retained. The bridge adds TLS on the
 TV-to-proxy leg; it does not implement proprietary Synergy TLS negotiation.
 Operator pairing/setup and PC-side controller suppression are separate gates.
