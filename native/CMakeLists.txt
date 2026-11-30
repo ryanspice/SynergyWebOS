@@ -115,7 +115,7 @@ install(PROGRAMS scripts/provision-root.sh DESTINATION scripts)
 include(CTest)
 if(BUILD_TESTING)
   if(NOT CMAKE_CROSSCOMPILING)
-    # LS2 lifecycle fixtures run the production transport over a
+    # LS2 lifecycle fixtures run the production transport and helper over a
     # fake Luna/GLib DSO. The fake is named with the platform sonames through
     # links, so production keeps dlopening unchanged.
     option(SYNERGY_ENABLE_LS2_TESTS "Host LS2 lifecycle fixtures over a fake platform runtime" OFF)
@@ -151,15 +151,29 @@ if(BUILD_TESTING)
                 $<TARGET_FILE_DIR:fake_platform>/libglib-2.0.so.0
         VERBATIM)
       add_executable(ls2_transport_lifecycle tests/ls2_transport_lifecycle.cpp src/ls2_transport.cpp)
-      target_include_directories(ls2_transport_lifecycle PRIVATE ${SYNERGY_LS2_TEST_INCLUDE_DIR} ${GLIB_INCLUDE_DIRS})
-      target_link_libraries(ls2_transport_lifecycle PRIVATE synergy_core fake_platform ${CMAKE_DL_LIBS})
-      strict(ls2_transport_lifecycle)
+      add_executable(ls2_service_lifecycle tests/ls2_service_lifecycle.cpp src/ls2_service.cpp)
+      target_compile_definitions(ls2_service_lifecycle PRIVATE SYNERGY_LS2_SERVICE_NO_MAIN=1)
+      target_link_options(ls2_service_lifecycle PRIVATE -Wl,--wrap=geteuid)
+      foreach(fixture ls2_transport_lifecycle ls2_service_lifecycle)
+        target_include_directories(${fixture} PRIVATE ${SYNERGY_LS2_TEST_INCLUDE_DIR} ${GLIB_INCLUDE_DIRS})
+        target_link_libraries(${fixture} PRIVATE synergy_core fake_platform ${CMAKE_DL_LIBS})
+        strict(${fixture})
+      endforeach()
       add_test(NAME native-ls2-transport COMMAND ls2_transport_lifecycle)
       add_test(NAME native-ls2-co-dispatch COMMAND ls2_transport_lifecycle co-dispatch)
       add_test(NAME native-ls2-unregister-failure COMMAND ls2_transport_lifecycle unregister-failure)
-      set_tests_properties(native-ls2-transport native-ls2-co-dispatch native-ls2-unregister-failure PROPERTIES TIMEOUT 60
+      add_test(NAME native-ls2-service COMMAND ls2_service_lifecycle)
+      set_tests_properties(native-ls2-transport native-ls2-co-dispatch native-ls2-unregister-failure native-ls2-service PROPERTIES TIMEOUT 60
         ENVIRONMENT "LD_LIBRARY_PATH=$<TARGET_FILE_DIR:fake_platform>")
     endif()
+    # Exercise the target action code without starting a Luna process.
+    add_executable(platform_lifecycle tests/platform_lifecycle.cpp src/platform.cpp)
+    target_compile_definitions(platform_lifecycle PRIVATE SYNERGY_WEBOS=1)
+    target_link_options(platform_lifecycle PRIVATE -Wl,--wrap=posix_spawn)
+    target_link_libraries(platform_lifecycle PRIVATE synergy_core)
+    strict(platform_lifecycle)
+    add_test(NAME native-platform-lifecycle COMMAND platform_lifecycle)
+    set_tests_properties(native-platform-lifecycle PROPERTIES TIMEOUT 30)
     add_executable(synergy-client-regressions tests/client_regressions.cpp)
     target_link_libraries(synergy-client-regressions PRIVATE synergy_core)
     target_link_options(synergy-client-regressions PRIVATE -Wl,--wrap=recv -Wl,--wrap=poll)

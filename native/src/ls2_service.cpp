@@ -172,4 +172,6 @@ int ls2_service_main(int argc,char** argv){
     return 0;
 }
 }
+#ifndef SYNERGY_LS2_SERVICE_NO_MAIN
 int main(int argc,char** argv){try{return synergy::ls2_service_main(argc,argv);}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
+#endif

@@ -16,6 +16,7 @@
 #include <map>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -57,6 +58,8 @@ struct Message {
     std::string sender;
     std::string payload;
     std::atomic<int> refs{1};
+    bool injected = false;
+    std::thread::id owner = std::this_thread::get_id();
 };
 
 std::mutex mutex;
@@ -89,6 +92,8 @@ bool fail_unregister = false;
 bool hold_unregister = false;
 bool fail_reply = false;
 bool quit_loop = false;
+void (*loop_script)() = nullptr;
+std::atomic<int> live_service_messages{0}, wrong_service_thread{0};
 
 bool dispatch(int id, bool erase_after) {
     GSourceFunc callback = nullptr;
@@ -167,6 +172,7 @@ void fake_reset() {
     fail_submission = fail_unregister = hold_unregister = false;
     cancel_removes_local = true;
     quit_loop = false;
+    loop_script = nullptr;
     fake_set_method(nullptr);
 }
 void fake_fail_register(bool value) { std::lock_guard lock(mutex); fail_register = value; }
@@ -187,6 +193,11 @@ void fake_hold_unregister(bool value) {
     work_ready.notify_all();
 }
 void fake_fail_reply(bool value) { std::lock_guard lock(mutex); fail_reply = value; }
+// Single owner sets the script before entering the helper and drives it inside
+// g_main_loop_run. The broker worker may publish, but never pumps the fake loop.
+void fake_loop_script(void (*fn)()) { loop_script = fn; }
+int fake_live_service_messages() { return live_service_messages.load(); }
+int fake_wrong_service_thread() { return wrong_service_thread.load(); }
 int fake_register_calls() { std::lock_guard lock(mutex); return register_calls; }
 int fake_unregister_calls() { std::lock_guard lock(mutex); return unregister_calls; }
 int fake_attach_calls() { std::lock_guard lock(mutex); return attach_calls; }
@@ -282,6 +293,8 @@ std::string fake_inject(const char* sender, const char* payload) {
     // The service refs the message for its queued job, so it must outlive this
     // frame: the injector holds one ref and the job releases the other.
     auto* message = new Message();
+    message->injected = true;
+    ++live_service_messages;
     message->sender = sender ? sender : "";
     message->payload = payload ? payload : "";
     method(reinterpret_cast<LSHandle*>(1), reinterpret_cast<LSMessage*>(message), data);
@@ -374,7 +387,9 @@ const char* LSMessageGetSenderServiceName(LSMessage* message) {
 const char* LSMessageGetPayload(LSMessage* message) {
     return static_cast<Message*>(static_cast<void*>(message))->payload.c_str();
 }
-bool LSMessageReply(LSHandle*, LSMessage*, const char* text, LSError* error) {
+bool LSMessageReply(LSHandle*, LSMessage* message, const char* text, LSError* error) {
+    const auto* m = reinterpret_cast<const Message*>(message);
+    if (m->injected && m->owner != std::this_thread::get_id()) ++wrong_service_thread;
     std::lock_guard lock(mutex);
     if (fail_reply) {
         set_error(error, "fake reply failure");
@@ -389,7 +404,13 @@ void LSMessageRef(LSMessage* message) {
 }
 void LSMessageUnref(LSMessage* message) {
     auto* m = static_cast<Message*>(static_cast<void*>(message));
-    if (m && --m->refs == 0) delete m;
+    if (m && --m->refs == 0) {
+        if (m->injected) {
+            if (m->owner != std::this_thread::get_id()) ++wrong_service_thread;
+            --live_service_messages;
+        }
+        delete m;
+    }
 }
 bool LSCallOneReply(LSHandle* handle, const char* uri, const char* payload, LSFilterFunc filter, void* data,
                     LSMessageToken* token, LSError* error) {
@@ -478,7 +499,7 @@ GMainLoop* g_main_loop_new(GMainContext* context, gboolean) {
     return reinterpret_cast<GMainLoop*>(loop);
 }
 void g_main_loop_run(GMainLoop*) {
-    // The service fixture explicitly pumps deliveries on its driver thread.
+    if (loop_script) loop_script();
     std::unique_lock lock(mutex);
     work_ready.wait(lock, [] { return quit_loop; });
 }
