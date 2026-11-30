@@ -46,18 +46,28 @@ and companion-only changes do not bump the native version.
 
 | Gate | Command / CI job | Evidence | Status |
 |---|---|---|---|
-| Repo hygiene, docs links | `pwsh scripts/check-repo-guards.ps1`, `pwsh scripts/check-docs-links.ps1` | CI "Repo hygiene + docs links" | CI verified |
-| Native strict Release | CMake + Ninja + CTest, `-DSYNERGY_STRICT=ON` | CI "Native 0.4.1 (Linux host)", 15/15 tests | CI verified |
-| Native ASan/UBSan | CMake + Ninja + CTest, `-DSYNERGY_SANITIZE=ON` | CI "Native 0.4.1 (Linux host)", 14/14 tests | CI verified |
-| i18n catalog validity and locale round-trip | `native/tests/core_tests.cpp` within native CTest | CI "Native 0.4.1 (Linux host)" | CI verified |
-| Bridge unit tests | `ctest --test-dir desktop/input-bridge/build/ci` | CI "Desktop input bridge (Linux fixtures)", 63 host checks | CI verified |
-| Bridge synthetic mTLS loopback | `python3 desktop/input-bridge/tests/proxy_loopback.py` | same CI job, 95 checks | CI verified |
-| Native + bridge end-to-end | `python3 desktop/input-bridge/tests/native_proxy_e2e.py` | CI "Native 0.4.1 (Linux host)", 14 checks | CI verified |
+| Repo hygiene, docs links | `pwsh scripts/check-repo-guards.ps1`, `pwsh scripts/check-docs-links.ps1` | CI "Repo hygiene + docs links" | local verified; hosted CI pending for this candidate |
+| Native strict Release (current D0-B3 candidate) | CMake + Ninja + CTest, `-DCMAKE_BUILD_TYPE=Release -DSYNERGY_STRICT=ON` | fresh WSL build, 35/35 CTest | local verified; hosted CI pending for this candidate |
+| Native canonical ASan/UBSan (current D0-B3 candidate) | CMake + Ninja + CTest, `-DCMAKE_BUILD_TYPE=Debug -DSYNERGY_STRICT=ON -DSYNERGY_SANITIZE=ON -DSYNERGY_BUILD_UI=OFF`, `ASAN_OPTIONS=detect_leaks=1` | fresh WSL build, 34/34 CTest with the UI excluded | local verified; hosted CI pending for this candidate |
+| Native core | `synergy-tests` in strict Release and canonical ASan/UBSan | 407 assertions plus 2,000 malformed-packet cases in both builds | local verified |
+| Extra UI-on sanitizer investigation | separate Debug build with `SYNERGY_BUILD_UI=ON`, `ASAN_OPTIONS=detect_leaks=1` | candidate and untouched baseline `c7bfdef` both reproduce the same 1,032-byte `libdbus` leak | baseline-reproduced; not the canonical gate |
+| i18n catalog validity and locale round-trip | `native/tests/core_tests.cpp` within native CTest | CI "Native 0.4.1 (Linux host)" | included in the current local CTest gate |
+| Bridge unit tests | `ctest --test-dir desktop/input-bridge/build/ci` | CI "Desktop input bridge (Linux fixtures)" | local verified; hosted CI pending for this candidate |
+| Bridge synthetic mTLS loopback | `python3 desktop/input-bridge/tests/proxy_loopback.py` | same CI job | local verified |
+| Native + bridge end-to-end | `python3 desktop/input-bridge/tests/native_proxy_e2e.py` | CI "Native 0.4.1 (Linux host)" | local verified |
+| Deskflow 1.26 repeat lifecycle | `ctest -R native-deskflow-126-lifecycle` | 72 dry-run production-path checks, including real CLI Restart/Stop and observable deferred-repeat cancellation | local verified on candidate |
 | MSVC x64 companion build | VS 2022 + vcpkg OpenSSL 3, `ctest -C Release` | CI "Desktop input bridge (MSVC x64)" | CI verified |
 | Legacy 0.3.4 web app | `scripts/build/build.ps1`, `tests/lib/Run-Tests.ps1` | CI "Legacy web build + test" | CI verified (migration source only) |
 | Target ARM32 / IPK | cross-build, `audit-stage.py`, `ares-package` | dated 0.4.1 record in `native/docs/INPUT-0.4.1.md` | DATED - not re-run for current source |
 | TV physical acceptance | manual runbook | `native/docs/TV-EXECUTION.md`, `native/docs/INPUT-0.4.1.md` | PENDING owner |
 | Windows XInput hardware | companion with a real controller | none | PENDING owner |
+
+The D0-B2 independent-review snapshot on baseline `c7bfdef` recorded 16/16
+strict Release CTest and 15/15 canonical UI-off ASan/UBSan CTest. The current
+D0-B3 candidate is rebased onto `origin/main` `c2ee281`, which adds the 19
+recovery cases, so its fresh totals are 35/35 strict Release and 34/34 canonical
+UI-off ASan/UBSan. These are different dated test inventories; the older
+16/16 and 15/15 acceptance records are not rewritten.
 
 The native catalog in `native/src/i18n.cpp` is the single source of truth for
 translated UI strings; `catalog_valid()` and locale round-trip tests run in

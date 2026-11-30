@@ -181,7 +181,9 @@ reap_duplicates() {
     done
 }
 
-start_client() {
+# Shared positional contract for start/restart, configure and autostart-enable.
+# Assignments are intentionally visible to the caller (POSIX sh has no `local`).
+read_client_args() {
     server="${1:-}"
     port="${2:-24800}"
     name="${3:-webos-tv}"
@@ -198,6 +200,11 @@ start_client() {
     validate_home_target "$home_target" || { echo "invalid home target" >&2; return 2; }
     validate_home_delay "$home_delay_ms" || { echo "invalid home delay" >&2; return 2; }
     case "$mode" in real|dry) ;; *) echo "invalid mode" >&2; return 2 ;; esac
+    return 0
+}
+
+start_client() {
+    read_client_args "$@" || return $?
 
     if is_running; then
         echo "already running pid=$(active_pid)"
@@ -246,22 +253,7 @@ restart_client() {
 }
 
 save_config() {
-    server="${1:-}"
-    port="${2:-24800}"
-    name="${3:-webos-tv}"
-    mode="${4:-real}"
-    width="${5:-1920}"
-    height="${6:-1080}"
-    home_target="${7:-system}"
-    home_delay_ms="${8:-0}"
-
-    validate_host "$server" || { echo "invalid server/host" >&2; return 2; }
-    validate_port "$port" || { echo "invalid port" >&2; return 2; }
-    validate_name "$name" || { echo "invalid screen name" >&2; return 2; }
-    validate_dims "$width" "$height" || { echo "invalid width/height" >&2; return 2; }
-    validate_home_target "$home_target" || { echo "invalid home target" >&2; return 2; }
-    validate_home_delay "$home_delay_ms" || { echo "invalid home delay" >&2; return 2; }
-    case "$mode" in real|dry) ;; *) echo "invalid mode" >&2; return 2 ;; esac
+    read_client_args "$@" || return $?
 
     mkdir -p "$DATA_DIR" || { echo "$DATA_DIR missing" >&2; return 3; }
     {

@@ -23,8 +23,12 @@ namespace synergy {
                 if(n>=0)close(n);
             }
             Fd(const Fd&)=delete;
+            Fd& operator=(const Fd&)=delete;
         }
         ;
+        bool retryable_socket_error(int error){
+            return error==EAGAIN||error==EWOULDBLOCK||error==EINTR;
+        }
         void wait_socket(int fd,short events,int64_t deadline,const std::atomic<bool>& run,int wake,const std::function<void()>& heartbeat={}){
             while(run.load()){
                 if(heartbeat)heartbeat();
@@ -49,7 +53,7 @@ namespace synergy {
             while(at<b.size()){
                 wait_socket(fd,POLLOUT,deadline,run,wake);
                 auto n=send(fd,b.data()+at,b.size()-at,MSG_NOSIGNAL);
-                if(n<0&&(errno==EAGAIN||errno==EWOULDBLOCK||errno==EINTR))continue;
+                if(n<0&&retryable_socket_error(errno))continue;
                 if(n<=0)throw std::runtime_error("Socket send failed");
                 at+=static_cast<size_t>(n);
             }
@@ -286,7 +290,7 @@ namespace synergy {
             if(!running()||p[1].revents)break;
             if(buffered||(n>0&&(p[0].revents&read_event))){
                 auto count=tls?tls->receive(buffer):recv(socket_fd.n,buffer.data(),buffer.size(),0);
-                if(count<0&&(errno==EINTR||errno==EAGAIN||errno==EWOULDBLOCK))count=-1;
+                if(count<0&&retryable_socket_error(errno))count=-1;
                 else if(count<=0)throw std::runtime_error("Desktop disconnected");
                 if(count>0){
                     now=monotonic_ms();

@@ -127,10 +127,27 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             build-essential cmake ninja-build python3 \
             libsdl2-dev libfreetype6-dev libjson-c-dev libpng-dev \
-            libssl-dev openssl xvfb xauth libgles2-mesa-dev
+            libssl-dev openssl xvfb xauth libgles2-mesa-dev libglib2.0-dev pkg-config
+
+      - name: Verify pinned public LS2 fixture headers
+        run: |
+          headers="$RUNNER_TEMP/ls2-test-headers"
+          mkdir -p "$headers/luna-service2" "$headers/pbnjson/c"
+          while read -r digest header; do
+            case "$header" in
+              luna-service2/*) upstream=webosose/luna-service2/5bc38aa348b35f5799f1bf9ed7c6cb513bc5f702 ;;
+              pbnjson/c/*) upstream=webosose/libpbnjson/eb518b7a0c4706c9191de069992ae49812fc4fbc ;;
+              *) exit 1 ;;
+            esac
+            curl --fail --silent --show-error --location --max-time 30 \
+              "https://raw.githubusercontent.com/$upstream/include/public/$header" -o "$headers/$header"
+          done < native/tests/ls2-headers.sha256
+          (cd "$headers" && sha256sum -c "$GITHUB_WORKSPACE/native/tests/ls2-headers.sha256")
 
       - name: Configure Release
-        run: cmake -S native -B native/build/ci -G Ninja -DCMAKE_BUILD_TYPE=Release -DSYNERGY_STRICT=ON
+        run: >-
+          cmake -S native -B native/build/ci -G Ninja -DCMAKE_BUILD_TYPE=Release -DSYNERGY_STRICT=ON
+          -DSYNERGY_ENABLE_LS2_TESTS=ON -DSYNERGY_LS2_TEST_INCLUDE_DIR="$RUNNER_TEMP/ls2-test-headers"
 
       - name: Build Release
         run: cmake --build native/build/ci --parallel 4
@@ -154,7 +171,10 @@ jobs:
           python3 desktop/input-bridge/tests/native_proxy_e2e.py desktop/input-bridge/build/ci/synergy-input-bridge native/build/ci/synergy-daemon native/build/ci/synergy-tvctl
 
       - name: Configure ASan/UBSan
-        run: cmake -S native -B native/build/asan -G Ninja -DCMAKE_BUILD_TYPE=Debug -DSYNERGY_STRICT=ON -DSYNERGY_SANITIZE=ON -DSYNERGY_BUILD_UI=OFF
+        run: >-
+          cmake -S native -B native/build/asan -G Ninja -DCMAKE_BUILD_TYPE=Debug -DSYNERGY_STRICT=ON
+          -DSYNERGY_SANITIZE=ON -DSYNERGY_BUILD_UI=OFF -DSYNERGY_ENABLE_LS2_TESTS=ON
+          -DSYNERGY_LS2_TEST_INCLUDE_DIR="$RUNNER_TEMP/ls2-test-headers"
 
       - name: Build ASan/UBSan
         run: cmake --build native/build/asan --parallel 4

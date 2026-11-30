@@ -629,7 +629,17 @@ namespace synergy {
             return true;
         }
         if(cmd=="DKDN"||cmd=="DKUP"||cmd=="DKRP"){
-            length(p,cmd=="DKRP"?12:10);
+            bool extended_repeat=false;
+            if(cmd=="DKRP"&&config_.deskflow_126_repeat_compat&&p.size()>=16){
+                // Deskflow 1.26 keyRepeat: four uint16 fields then a big-endian
+                // uint32 language byte count and exactly that many bytes.
+                // 32 is a provisional project safety bound, NOT a protocol limit.
+                // Language bytes are ignored metadata: no copy, decode or log.
+                const uint32_t language_bytes=u32(p,12);
+                if(language_bytes<=32&&p.size()==16u+static_cast<size_t>(language_bytes))extended_repeat=true;
+                else throw std::runtime_error("Malformed DKRP frame");
+            }
+            if(!extended_repeat)length(p,cmd=="DKRP"?12:10);
             if(active_){
                 if(cmd=="DKRP"){
                     // The wire's uint16 count bounds delivery; a zero batch does nothing.

@@ -479,8 +479,8 @@ void test_ingress_and_budget_boundaries() {
 
     // Chunk budget is also inclusive and independent of the byte budget.
     bridge_wire::Queue chunks;
-    for (std::size_t i = 0; i < bridge_wire::QueueChunkLimit; ++i) chunks.push(body(1));
-    check(chunks.bytes == bridge_wire::QueueChunkLimit,
+    for (std::size_t i = 0; i < bridge_wire::QueueChunkLimit; ++i) chunks.push(body(2));
+    check(chunks.chunks.size() == bridge_wire::QueueChunkLimit,
           "queue accepts exactly the maximum number of chunks");
     bool chunk_overflow = false;
     try {
@@ -488,7 +488,9 @@ void test_ingress_and_budget_boundaries() {
     } catch (const std::runtime_error&) {
         chunk_overflow = true;
     }
-    check(chunk_overflow, "one chunk beyond the queue chunk budget is refused");
+    check(chunk_overflow && chunks.chunks.size() == bridge_wire::QueueChunkLimit &&
+          chunks.bytes == 2 * bridge_wire::QueueChunkLimit,
+          "one excess chunk is refused without changing either budget");
 
     // Staleness is exclusive at the threshold: one millisecond below keeps a
     // non-safety event; exactly the threshold prunes it. Virtual time only.

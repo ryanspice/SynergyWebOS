@@ -353,7 +353,6 @@
   }
 
   function demoExecute(args) {
-    var head = String(args || '').replace(/^'/, '').split(' ')[0];
     var output = '';
     if (args.indexOf('snapshot') === 0) output = demoSnapshot();
     else if (args.indexOf('probe') === 0) {
@@ -418,21 +417,25 @@
     return execRoot(tvctlShell(String(args || '')));
   }
 
-  function startClient(settings, overrides) {
-    var values = normalizeSettings(settings);
-    var opts = overrides || {};
-    var mode = values.dryRun ? 'dry' : 'real';
-    var command = opts.restart ? 'restart' : 'start';
-    var args = [
+  // Shared positional contract for start/restart and boot-time startup.
+  function clientArguments(values) {
+    return [
       values.host,
       values.port,
       values.screenName,
-      mode,
+      values.dryRun ? 'dry' : 'real',
       values.width,
       values.height,
       values.homeTarget,
       String(values.homeDelayMs)
     ].map(shq).join(' ');
+  }
+
+  function startClient(settings, overrides) {
+    var values = normalizeSettings(settings);
+    var opts = overrides || {};
+    var command = opts.restart ? 'restart' : 'start';
+    var args = clientArguments(values);
     return tvctl(command + ' ' + args).then(function (result) {
       return ensureOk(result, 'Could not start the client');
     });
@@ -499,16 +502,7 @@
 
   function autostartEnable(settings) {
     var values = normalizeSettings(settings);
-    var args = [
-      values.host,
-      values.port,
-      values.screenName,
-      values.dryRun ? 'dry' : 'real',
-      values.width,
-      values.height,
-      values.homeTarget,
-      String(values.homeDelayMs)
-    ].map(shq).join(' ');
+    var args = clientArguments(values);
     return tvctl('autostart-enable ' + args).then(function (result) {
       return ensureOk(result, 'Could not enable autostart');
     });

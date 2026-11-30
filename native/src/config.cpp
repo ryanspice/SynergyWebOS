@@ -99,6 +99,10 @@ namespace synergy {
         // saved file byte-compatible with builds that predate the field.
         j.set("idle_timeout_ms",Json::number(idle_timeout_ms));
         j.set("input_bridge",Json::boolean(input_bridge));
+        // Omit the field while off: older daemons reject unknown fields, so a
+        // default-off new UI can still configure an old daemon. When enabled,
+        // the daemon must be upgraded first (same rule as bridge pairing).
+        if(deskflow_126_repeat_compat)j.set("deskflow_126_repeat_compat",Json::boolean(true));
         j.set("bridge_ca_file",Json::string(bridge_ca_file));
         j.set("bridge_cert_file",Json::string(bridge_cert_file));
         j.set("bridge_key_file",Json::string(bridge_key_file));
@@ -109,7 +113,7 @@ namespace synergy {
         if(!j.object_type())throw std::runtime_error("Config must be an object");
         Config c;
         const std::set<std::string> allowed{
-            "server","port","name","width","height","dry_run","allow_plaintext","cursor_keepalive","home_target","locale","home_delay_ms","idle_timeout_ms", "input_bridge","bridge_ca_file","bridge_cert_file","bridge_key_file","bridge_server_name"}
+            "server","port","name","width","height","dry_run","allow_plaintext","cursor_keepalive","home_target","locale","home_delay_ms","idle_timeout_ms", "input_bridge","deskflow_126_repeat_compat","bridge_ca_file","bridge_cert_file","bridge_key_file","bridge_server_name"}
         ;
         for(const auto& [k,v]:j.members()){
             (void)v;
@@ -153,6 +157,7 @@ namespace synergy {
         flag("allow_plaintext",c.allow_plaintext);
         flag("cursor_keepalive",c.cursor_keepalive);
         flag("input_bridge",c.input_bridge);
+        flag("deskflow_126_repeat_compat",c.deskflow_126_repeat_compat);
         c.validate(false);
         return c;
     }
