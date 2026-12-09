@@ -353,7 +353,21 @@ namespace synergy {
                     focus_=id;
                     return;
                 }
-                if(id=="server")edit(id,config_.server);
+                if(id=="product"){
+                    static const std::vector<std::string> values{
+                        "","dragon","synergy3","deskflow","barrier-inputleap"};
+                    auto it=std::find(values.begin(),values.end(),config_.product);
+                    config_.product=values[(static_cast<size_t>(it-values.begin())+1)%values.size()];
+                    // Creation-time presets only: Dragon seeds the bridge
+                    // route (direct pinned TLS arrives in the next phase);
+                    // classic products seed direct transport. The Deskflow
+                    // repeat flag is never touched by presets (stays off
+                    // until explicitly enabled).
+                    if(config_.product=="dragon"){config_.input_bridge=true;config_.allow_plaintext=false;}
+                    else if(!config_.product.empty())config_.input_bridge=false;
+                    say(T("notice.product"));
+                }
+                else if(id=="server")edit(id,config_.server);
                 else if(id=="name")edit(id,config_.name);
                 else if(id=="port")edit(id,std::to_string(config_.port));
                 else if(id=="width")edit(id,std::to_string(config_.width));
@@ -517,7 +531,10 @@ namespace synergy {
                     text_line(r,T("link.lede"),64,369,1770);
                     field(r,"server",T("field.server"),config_.server,64,430,730);
                     field(r,"port",T("field.port"),std::to_string(config_.port),830,430,300);
-                    field(r,"name",T("field.name"),config_.name,64,570,1066);
+                    field(r,"name",T("field.name"),config_.name,64,570,730);
+                    add("product",T("product",{{"v",config_.product.empty()?T("product.legacy"):config_.product=="dragon"?T("product.dragon"):config_.product=="synergy3"?T("product.synergy3"):config_.product=="deskflow"?T("product.deskflow"):T("product.barrier")}}),{
+                        830,570,300,66}
+                    );
                     add("dry",config_.dry_run?T("dry.on"):T("dry.off"),{
                         64,720,335,66}
                     ,config_.dry_run);

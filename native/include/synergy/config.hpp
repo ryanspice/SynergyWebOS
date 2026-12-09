@@ -17,6 +17,11 @@ struct Config {
     std::string locale="en";
     int home_delay_ms=0;
     int idle_timeout_ms=15000;
+    // Server product preset (Dragon-first P1). Empty means legacy/custom:
+    // pre-profile configs load unchanged and omit the field in json() so an
+    // older daemon still accepts the saved config. Non-empty values are
+    // validated against a fixed allowlist in validate().
+    std::string product;
     bool input_bridge=false;
     // Opt-in, default-off: accept Deskflow 1.26 language-aware DKRP repeats.
     // Never enabled automatically; no server detection or fallback.

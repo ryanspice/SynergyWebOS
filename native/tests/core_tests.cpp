@@ -1489,6 +1489,45 @@ namespace {
             Config nullcase=Config::from_json(Json::parse(R"({"deskflow_126_repeat_compat":null})"));
             check(!nullcase.deskflow_126_repeat_compat,"null flag defaults off like other booleans");
         }
+        {
+            Config defaults;
+            check(defaults.product.empty(),"server product defaults to legacy/custom (absent)");
+            check(defaults.json().dump().find("\"product\"")==std::string::npos,
+                  "legacy product is omitted so an old daemon accepts the config");
+            Config older=Config::from_json(Json::parse(R"({"server":"192.168.1.10"})"));
+            check(older.product.empty(),"configuration without product loads as legacy/custom");
+            Config dragon;
+            dragon.server="192.168.1.10";
+            dragon.product="dragon";
+            dragon.input_bridge=true;
+            dragon.bridge_ca_file="/tmp/bridge-ca.pem";
+            dragon.bridge_cert_file="/tmp/bridge-client.pem";
+            dragon.bridge_key_file="/tmp/bridge-key.pem";
+            dragon.bridge_server_name="bridge.test";
+            dragon.validate();
+            auto round=Config::from_json(Json::parse(dragon.json().dump()));
+            check(round.product=="dragon"&&round.json().dump()==dragon.json().dump(),
+                  "dragon product with bridge transport roundtrips");
+            Config direct=dragon;
+            direct.input_bridge=false;
+            rejects([&]{direct.validate();},"dragon profile without bridge transport is rejected");
+            rejects([&]{direct.validate(false);},"dragon direct-plaintext combination is rejected when saved");
+            rejects([&]{Config::from_json(Json::parse(R"({"product":"synergy4"})"));},
+                    "unknown product profile is rejected");
+            Config deskflow;
+            deskflow.server="192.168.1.10";
+            deskflow.product="deskflow";
+            deskflow.allow_plaintext=true;
+            deskflow.validate();
+            check(!deskflow.deskflow_126_repeat_compat,
+                  "deskflow preset selection does not enable repeat compatibility");
+            Config barrier;
+            barrier.server="192.168.1.10";
+            barrier.product="barrier-inputleap";
+            barrier.allow_plaintext=true;
+            barrier.validate();
+            check(barrier.product=="barrier-inputleap","barrier/input-leap classic profile validates with plaintext consent");
+        }
         Config c;
         c.server="192.168.1.10";
         c.validate();

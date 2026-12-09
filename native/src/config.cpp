@@ -64,6 +64,13 @@ namespace synergy {
         if(port<1||port>65535||width<1||width>32767||height<1||height>32767)throw std::runtime_error("Invalid port or screen dimensions (1..32767)");
         if(name.empty()||name.size()>64)throw std::runtime_error("Screen name must be 1..64 ASCII letters, digits, '.', '_' or '-'");
         for(unsigned char c:name)if(!((c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='.'||c=='_'||c=='-'))throw std::runtime_error("Unsafe screen name");
+        if(product!="dragon"&&product!="synergy3"&&product!="deskflow"&&product!="barrier-inputleap"&&!product.empty())
+            throw std::runtime_error("Unknown server product profile");
+        // Combination matrix (P1): a Dragon profile is expressible only over
+        // the bridge transport until direct pinned-TLS lands (P2). Direct
+        // plaintext to Dragon is rejected here rather than at connect time.
+        if(product=="dragon"&&!input_bridge)
+            throw std::runtime_error("Dragon profile requires bridge transport until direct pinned TLS is available");
         if(home_target!="system"&&home_target!="off")throw std::runtime_error("Home target must be system or off");
         if(std::string(locale_string(locale_from_string(locale)))!=locale)throw std::runtime_error("Locale must be en or fr-CA");
         if(home_delay_ms<0||home_delay_ms>5000||idle_timeout_ms<3000||idle_timeout_ms>60000)throw std::runtime_error("Invalid timeout");
@@ -99,6 +106,10 @@ namespace synergy {
         // saved file byte-compatible with builds that predate the field.
         j.set("idle_timeout_ms",Json::number(idle_timeout_ms));
         j.set("input_bridge",Json::boolean(input_bridge));
+        // Omit while legacy/custom: older daemons reject unknown fields, so a
+        // pre-profile config stays byte-compatible (same rule as the
+        // deskflow repeat flag below).
+        if(!product.empty())j.set("product",Json::string(product));
         // Omit the field while off: older daemons reject unknown fields, so a
         // default-off new UI can still configure an old daemon. When enabled,
         // the daemon must be upgraded first (same rule as bridge pairing).
@@ -113,7 +124,7 @@ namespace synergy {
         if(!j.object_type())throw std::runtime_error("Config must be an object");
         Config c;
         const std::set<std::string> allowed{
-            "server","port","name","width","height","dry_run","allow_plaintext","cursor_keepalive","home_target","locale","home_delay_ms","idle_timeout_ms", "input_bridge","deskflow_126_repeat_compat","bridge_ca_file","bridge_cert_file","bridge_key_file","bridge_server_name"}
+            "server","port","name","width","height","dry_run","allow_plaintext","cursor_keepalive","home_target","locale","home_delay_ms","idle_timeout_ms", "input_bridge","product","deskflow_126_repeat_compat","bridge_ca_file","bridge_cert_file","bridge_key_file","bridge_server_name"}
         ;
         for(const auto& [k,v]:j.members()){
             (void)v;
@@ -148,6 +159,7 @@ namespace synergy {
         text("bridge_cert_file",c.bridge_cert_file);
         text("bridge_key_file",c.bridge_key_file);
         text("bridge_server_name",c.bridge_server_name);
+        text("product",c.product);
         number("port",c.port);
         number("width",c.width);
         number("height",c.height);

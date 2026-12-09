@@ -206,3 +206,30 @@ Source: [GitHub Terms](https://docs.github.com/en/site-policy/github-terms/githu
   covered here only by the bridge-side held-button focus-loss test.
 - **Owner:** lead. **Review:** before a multiplexed or multi-client bridge is
   attempted; revisit if a second concurrent client is ever required.
+
+## D-014 — Dragon-first product profiles; direct TLS gated on physical acceptance
+
+- **Date:** 2026-12-09
+- **Context:** the candidate proved live Dragon interoperability on hardware
+  (TV → mTLS bridge → pinned-TLS enrolled-cert upstream → Dragon classic
+  compatibility mode; owner accepted 2026-12-08). A multi-route plan review
+  (Kimi Code harness, OpenRouter free, DeepSeek via TokenHarbor/TokenRouter;
+  Numes and OpenCode-free legs unavailable on quota/capacity) verified the
+  synthesis with corrections recorded in PLAN-ADDENDUM-ROUND2.
+- **Decision:** Dragon becomes the primary product profile with backwards
+  support for Synergy 3 / Deskflow / Barrier/Input Leap. Config gains a
+  `product` preset field (absent = legacy/custom, omitted while unset so old
+  daemons still read the config); presets apply only at profile creation;
+  the Deskflow repeat flag stays default-off under every preset. Ship
+  sequencing: proven content first as 0.4.2 (the v0.4.1 tag already exists
+  and is not moved), transformation as 0.5.0. Bridge-proxied transport (A)
+  remains the shipping default and is mandatory for controllers; direct
+  TV→Dragon pinned TLS (B) becomes a supported opt-in only after its own
+  enrollment + physical acceptance, and may become default only for new
+  Dragon keyboard/mouse profiles via an explicit promotion act. No silent
+  route/TLS fallback; invalid profile×transport combinations are rejected
+  at validation. Enrollment is compare-don't-type with staged credentials
+  and atomic activation; no typed-pin entry path in 0.5.0.
+- **Owner:** owner-ratified (“go”, 2026-12-09) on lead synthesis.
+  **Review:** at B-route physical acceptance (promotion decision) and before
+  any persisted `transport` field replaces the derived model.
