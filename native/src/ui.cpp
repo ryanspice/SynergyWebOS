@@ -19,9 +19,14 @@ namespace synergy {
     namespace {
         using spice::Color;
         using spice::Rect;
-        const auto Ink=Color::hex("#070b10"), Panel=Color::hex("#0d141b"), Raised=Color::hex("#111a23");
-        const auto Text=Color::hex("#f2f7fa"), Muted=Color::hex("#8fa3b3"), Amber=Color::hex("#ffb35c"), Teal=Color::hex("#56d9c3");
-        const auto Line=Color::hex("#1d2a35"), Danger=Color::hex("#ff7a7a");
+        // Dragon-release-aligned shell palette: deep blue-black canvas,
+        // lighter raised tiles, emerald→teal→blue accent gradient. Identity
+        // stays SynergyWebOS ("Synergy" wordmark + WEBOS / NATIVE subline);
+        // only the visual language follows the reference release.
+        const auto Ink=Color::hex("#05080e"), Panel=Color::hex("#10161f"), Raised=Color::hex("#18212d");
+        const auto Text=Color::hex("#f2f7fa"), Muted=Color::hex("#93a5b8"), Amber=Color::hex("#ff9f43"), Teal=Color::hex("#2dd4bf");
+        const auto AccentGreen=Color::hex("#34d399"), AccentBlue=Color::hex("#3b82f6");
+        const auto Line=Color::hex("#263241"), Danger=Color::hex("#ff7a7a");
         constexpr Uint32 ControlReadyEvent=0x8000; // SDL_USEREVENT; private to this app.
         // The renderer never waits on a socket. Requests and results are bounded, owned queues.
         class ControlWorker {
@@ -232,12 +237,13 @@ namespace synergy {
             void draw_buttons(spice::Renderer& r) {
                 for(const auto& b:buttons_) {
                     bool focus=b.id==focus_;
-                    r.rect(b.rect,focus?Color::hex("#24302d"):Raised,12);
-                    if(focus)r.rect(b.rect,Amber,12,2);
+                    const float pill=b.rect.h*0.5f;
+                    r.rect(b.rect,focus?Color::hex("#22303f"):b.selected?Color::hex("#24344a"):Raised,pill);
+                    if(focus)r.rect(b.rect,Amber,pill,2);
                     if(b.selected)r.rect({
                         b.rect.x+12,b.rect.y+b.rect.h-7,b.rect.w-24,3}
                     ,Teal,1);
-                    r.text(r.ellipsis(b.label,25,b.rect.w-32),b.rect.x+16,b.rect.y+(b.rect.h-30)*.5f,25,focus?Text:Muted);
+                    r.text(r.ellipsis(b.label,25,b.rect.w-32),b.rect.x+16,b.rect.y+(b.rect.h-30)*.5f,25,(focus||b.selected)?Text:Muted);
                 }
             }
             void field(spice::Renderer& r,const std::string& id,const std::string& label,const std::string& value,float x,float y,float w) {
@@ -494,10 +500,27 @@ namespace synergy {
                 ,Ink);
                 r.gradient({
                     1180,0,740,1080}
-                ,Color::hex("#142b2c"),Ink);
-                for(int i=0;i<4;++i)r.rect({
-                    64.f+static_cast<float>(i%2)*19,57.f+static_cast<float>(i/2)*19,14,14}
-                ,i==3?Amber:Teal,3);
+                ,Color::hex("#0d1620"),Ink);
+                // Release accent strip: emerald → teal → blue across the top
+                // edge, echoing the reference client's window gradient.
+                {
+                    const Color stops[3]={AccentGreen,Teal,AccentBlue};
+                    constexpr int slices=64;
+                    for(int i=0;i<slices;++i){
+                        const float t=static_cast<float>(i)/slices;
+                        const Color& from=t<0.5f?stops[0]:stops[1];
+                        const Color& to=t<0.5f?stops[1]:stops[2];
+                        const float f=t<0.5f?t*2.f:t*2.f-1.f;
+                        const Color c{from.r+(to.r-from.r)*f,from.g+(to.g-from.g)*f,from.b+(to.b-from.b)*f,1.f};
+                        r.rect({1920.f*static_cast<float>(i)/slices,0,1920.f/slices+1.f,6},c);
+                    }
+                }
+                {
+                    const Color marks[4]={AccentGreen,Teal,AccentBlue,Amber};
+                    for(int i=0;i<4;++i)r.rect({
+                        64.f+static_cast<float>(i%2)*19,57.f+static_cast<float>(i/2)*19,14,14}
+                    ,marks[i],3);
+                }
                 r.text("Synergy",118,47,40,Text);
                 r.text(T("brand.sub"),298,66,18,Muted);
                 r.text(T("home.tagline"),64,122,22,Muted);
@@ -524,7 +547,8 @@ namespace synergy {
                 auto client=status_.get("client");
                 auto state=client.get("state").str("daemon offline");
                 auto state_label=state=="active"?T("state.active"):state=="connecting"?T("state.connecting"):state=="stopped"?T("state.stopped"):T("state.offline");
-                r.text(state_label,1440,150,22,state=="active"?Teal:Muted);
+                r.rect({1418,154,12,12},state=="active"?AccentGreen:state=="connecting"?Amber:Muted,6);
+                r.text(state_label,1440,150,22,state=="active"?AccentGreen:Muted);
                 r.line(64,274,1856,274,Line);
                 if(page_=="link") {
                     r.text(T("link.title"),64,308,42,Text);
