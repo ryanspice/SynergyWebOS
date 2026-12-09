@@ -88,12 +88,13 @@ class FakeCore:
         self.sessions.append(peer)
         return peer
 
-    def no_accept(self, timeout: float = 0.3) -> None:
+    def no_accept(self, timeout: float = 0.3, *,
+                  label: str = "TLS rejection occurred before any synthetic upstream accept") -> None:
         self.sock.settimeout(timeout)
         try:
             peer, _ = self.sock.accept()
         except TimeoutError:
-            checks.append("TLS rejection occurred before any synthetic upstream accept")
+            checks.append(label)
             return
         peer.close()
         raise AssertionError("proxy connected upstream before authentication succeeded")
@@ -179,6 +180,101 @@ def connect(proxy_port: int, context: ssl.SSLContext) -> ssl.SSLSocket:
     return context.wrap_socket(raw, server_hostname="bridge.test")
 
 
+def check_upstream_tls(binary: str, folder: Path, certs: dict[str, Path]) -> None:
+    # Dragon uses an explicitly enrolled certificate. Use a separate self-signed
+    # server here so a successful connection proves leaf-pin trust works.
+    dragon_cert = folder / "upstream.crt"
+    dragon_key = folder / "upstream.key"
+    openssl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+            "-keyout", dragon_key, "-out", dragon_cert, "-subj", "/CN=Synthetic upstream",
+            "-addext", "basicConstraints=critical,CA:FALSE",
+            "-addext", "extendedKeyUsage=serverAuth")
+    dragon_pin = hashlib.sha256(ssl.PEM_cert_to_DER_cert(dragon_cert.read_text("ascii"))).hexdigest()
+    expected_client = ssl.PEM_cert_to_DER_cert(certs["alternate_client_cert"].read_text("ascii"))
+    fixture = folder / "upstream-fixture.txt"
+    fixture.write_text("", encoding="ascii")
+    core = FakeCore()
+    proxy: subprocess.Popen[str] | None = None
+    try:
+        with listener() as reserve:
+            port = reserve.getsockname()[1]
+        args = [binary, "--ca", str(certs["ca"]), "--cert", str(certs["server_cert"]),
+                "--key", str(certs["server_key"]), "--client-sha256", str(certs["pin"]),
+                "--port", str(port), "--upstream-port", str(core.port), "--fixture", str(fixture)]
+        upstream_args = ["--upstream-cert", str(certs["alternate_client_cert"]),
+                         "--upstream-key", str(certs["alternate_client_key"]),
+                         "--upstream-server-sha256", dragon_pin]
+        rejected = subprocess.run(args + upstream_args[:-2], capture_output=True, text=True, timeout=4)
+        check(rejected.returncode == 2 and "[CONFIG]" in rejected.stderr,
+              "incomplete upstream TLS configuration refuses to start")
+        proxy = subprocess.Popen(args + upstream_args, stdout=subprocess.PIPE,
+                                 stderr=subprocess.PIPE, text=True)
+        ready: list[str] = []
+        assert proxy.stdout is not None
+        stdout = proxy.stdout
+        reader = threading.Thread(target=lambda: ready.append(stdout.readline()), daemon=True)
+        reader.start()
+        reader.join(4)
+        check(bool(ready and "Bridge ready" in ready[0]), "TLS upstream bridge starts on loopback")
+        tv_context = client_context(certs)
+
+        def context(cert: Path, key: Path, version: ssl.TLSVersion) -> ssl.SSLContext:
+            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            ctx.minimum_version = ctx.maximum_version = version
+            ctx.load_cert_chain(str(cert), str(key))
+            ctx.load_verify_locations(cafile=str(certs["ca"]))
+            ctx.verify_mode = ssl.CERT_REQUIRED
+            return ctx
+
+        def closed(tv: ssl.SSLSocket) -> bool:
+            try:
+                return tv.recv(1) == b""
+            except (ssl.SSLError, ConnectionResetError):
+                return True
+
+        with connect(port, tv_context) as tv, core.accept() as raw:
+            impostor = context(certs["server_cert"], certs["server_key"], ssl.TLSVersion.TLSv1_2)
+            try:
+                with impostor.wrap_socket(raw, server_side=True):
+                    pass
+            except ssl.SSLError as error:
+                check("ALERT" in error.reason, "wrong upstream certificate aborts the TLS handshake")
+            else:
+                raise AssertionError("wrong upstream certificate was accepted")
+            check(closed(tv), "wrong upstream certificate closes the TV session")
+        core.no_accept(label="wrong upstream pin never reconnects in plaintext")
+
+        with connect(port, tv_context) as tv, core.accept() as raw:
+            check(receive(raw, 1) == b"\x16", "upstream sends a TLS ClientHello before any classic bytes")
+            raw.sendall(framed(b"Synergy" + struct.pack("!HH", 1, 6)))
+            check(closed(tv), "plaintext upstream cannot relay a classic greeting")
+        core.no_accept(label="plaintext rejection never opens a fallback connection")
+
+        for version in (ssl.TLSVersion.TLSv1_2, ssl.TLSVersion.TLSv1_3):
+            upstream = context(dragon_cert, dragon_key, version)
+            with connect(port, tv_context) as tv, core.accept() as raw:
+                with upstream.wrap_socket(raw, server_side=True) as server:
+                    check(server.getpeercert(binary_form=True) == expected_client,
+                          f"{version.name} presents the separately enrolled upstream client certificate")
+                    greeting = b"Synergy" + struct.pack("!HH", 1, 6)
+                    send_fragments(server, framed(greeting))
+                    check(packet(tv) == greeting, f"{version.name} relays the upstream greeting unchanged")
+                    send_fragments(tv, framed(b"CNOP"))
+                    check(packet(server) == b"CNOP", f"{version.name} relays the client reply unchanged")
+                    body = b"DCLP" + bytes(range(256)) * 1024
+                    server.sendall(framed(body))
+                    check(packet(tv) == body, f"{version.name} relays a multi-record upstream frame")
+                    tv.sendall(framed(body))
+                    check(packet(server) == body, f"{version.name} relays a multi-record client frame")
+    finally:
+        if proxy:
+            proxy.terminate()
+            _, stderr = proxy.communicate(timeout=5)
+            if sys.exc_info()[0] is not None:
+                print(stderr, file=sys.stderr)
+        core.close()
+
+
 def write_fixture(path: Path, rows: list[str] | None) -> None:
     temp = path.with_suffix(".next")
     temp.write_text("\n".join(rows or []) + ("\n" if rows else ""), encoding="ascii")
@@ -227,6 +323,7 @@ def main() -> int:
         with tempfile.TemporaryDirectory(prefix="ephemeral-proxy-pki-", dir=EVIDENCE) as temp:
             temp_path = Path(temp)
             certs = make_certificates(temp_path)
+            check_upstream_tls(binary, temp_path, certs)
             fixture = EVIDENCE / "controller-fixture.txt"
             write_fixture(fixture, [
                 "0 1 62463 -32768 32767 -12345 23456 255 128",

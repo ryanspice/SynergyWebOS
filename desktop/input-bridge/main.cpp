@@ -2,6 +2,7 @@
 #include <openssl/ssl.h>
 #include <openssl/err.h>
 #include <openssl/x509.h>
+#include <openssl/x509v3.h>
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -137,8 +138,12 @@ unsigned number(const std::string& text,unsigned low,unsigned high){
 }
 struct Options {
     std::string ca,cert,key,pin,listen="127.0.0.1",fixture;
+    std::string upstream_cert,upstream_key,upstream_pin;
     unsigned port=24801,upstream_port=24800;
 };
+bool valid_pin(const std::string& pin){
+    return pin.size()==64&&pin.find_first_not_of("0123456789abcdefABCDEF")==std::string::npos;
+}
 Options options(int argc,char** argv){
     Options o;
     for(int i=1;i<argc;++i){
@@ -150,10 +155,20 @@ Options options(int argc,char** argv){
         else if(key=="--listen")o.listen=value;else if(key=="--fixture")o.fixture=value;
         else if(key=="--port")o.port=number(value,1,65535);
         else if(key=="--upstream-port")o.upstream_port=number(value,1,65535);
+        else if(key=="--upstream-cert"||key=="--upstream-key"||key=="--upstream-server-sha256"){
+            if(value.empty())fail(Reason::Configuration,"Empty upstream TLS option");
+            if(key=="--upstream-cert")o.upstream_cert=value;
+            else if(key=="--upstream-key")o.upstream_key=value;
+            else o.upstream_pin=value;
+        }
         else fail(Reason::Configuration,"Unknown option");
     }
     if(o.ca.empty()||o.cert.empty()||o.key.empty()||o.pin.size()!=64)fail(Reason::Configuration,"CA, server certificate/key and exact client SHA-256 pin required");
-    for(char c:o.pin)if(!((c>='0'&&c<='9')||(c>='a'&&c<='f')||(c>='A'&&c<='F')))fail(Reason::Configuration,"Invalid client certificate pin");
+    if(!valid_pin(o.pin))fail(Reason::Configuration,"Invalid client certificate pin");
+    if(!o.upstream_cert.empty()||!o.upstream_key.empty()||!o.upstream_pin.empty()){
+        if(o.upstream_cert.empty()||o.upstream_key.empty()||!valid_pin(o.upstream_pin))
+            fail(Reason::Configuration,"Upstream TLS requires client certificate/key and exact server SHA-256 pin");
+    }
     in_addr address{};if(inet_pton(AF_INET,o.listen.c_str(),&address)!=1)fail(Reason::Configuration,"Listen address must be numeric IPv4");
     const auto ip=ntohl(address.s_addr);
     const bool loop=(ip>>24)==127;
@@ -205,17 +220,44 @@ std::array<GamepadState,4> capture(const Options& o){
 
 using Context=std::unique_ptr<SSL_CTX,decltype(&SSL_CTX_free)>;
 using Stream=std::unique_ptr<SSL,decltype(&SSL_free)>;
-Context context(const Options& o){
-    Context ctx(SSL_CTX_new(TLS_server_method()),SSL_CTX_free);
+Context context(const SSL_METHOD* method,const std::string& cert,const std::string& key){
+    Context ctx(SSL_CTX_new(method),SSL_CTX_free);
     if(!ctx)fail(Reason::Tls,"Cannot create TLS context");
     SSL_CTX_set_default_passwd_cb(ctx.get(),[](char*,int,int,void*){return 0;});
     if(SSL_CTX_set_min_proto_version(ctx.get(),TLS1_2_VERSION)!=1||
-       SSL_CTX_load_verify_locations(ctx.get(),o.ca.c_str(),nullptr)!=1||
-       SSL_CTX_use_certificate_chain_file(ctx.get(),o.cert.c_str())!=1||
-       SSL_CTX_use_PrivateKey_file(ctx.get(),o.key.c_str(),SSL_FILETYPE_PEM)!=1||SSL_CTX_check_private_key(ctx.get())!=1)
+       SSL_CTX_use_certificate_chain_file(ctx.get(),cert.c_str())!=1||
+       SSL_CTX_use_PrivateKey_file(ctx.get(),key.c_str(),SSL_FILETYPE_PEM)!=1||SSL_CTX_check_private_key(ctx.get())!=1)
         fail(Reason::Tls,"Invalid TLS pairing files");
-    SSL_CTX_set_verify(ctx.get(),SSL_VERIFY_PEER|SSL_VERIFY_FAIL_IF_NO_PEER_CERT,nullptr);
     return ctx;
+}
+bool matches_pin(const X509* cert,const std::string& pin){
+    std::array<unsigned char,32> digest{},expected{};
+    unsigned size=0;
+    if(!cert||X509_digest(cert,EVP_sha256(),digest.data(),&size)!=1||size!=digest.size())return false;
+    auto nibble=[](char c){return c>='0'&&c<='9'?c-'0':c>='a'&&c<='f'?c-'a'+10:c-'A'+10;};
+    for(std::size_t i=0;i<expected.size();++i)
+        expected[i]=static_cast<unsigned char>((nibble(pin[2*i])<<4)|nibble(pin[2*i+1]));
+    return CRYPTO_memcmp(expected.data(),digest.data(),digest.size())==0;
+}
+int verify_upstream(X509_STORE_CTX* verification,void* argument){
+    X509* cert=X509_STORE_CTX_get0_cert(verification);
+    const auto& pin=*static_cast<const std::string*>(argument);
+    // The operator's exact leaf pin is the trust anchor for Dragon's
+    // self-signed identity. Check it during TLS, before sending the client cert.
+    if(matches_pin(cert,pin)&&X509_check_purpose(cert,X509_PURPOSE_SSL_SERVER,0)==1&&
+       X509_cmp_current_time(X509_get0_notBefore(cert))<0&&X509_cmp_current_time(X509_get0_notAfter(cert))>0){
+        X509_STORE_CTX_set_error(verification,X509_V_OK);
+        return 1;
+    }
+    X509_STORE_CTX_set_error(verification,X509_V_ERR_APPLICATION_VERIFICATION);
+    return 0;
+}
+Stream stream(SSL_CTX* ctx,Socket socket){
+    Stream ssl(SSL_new(ctx),SSL_free);
+    if(!ssl||static_cast<std::uint64_t>(socket)>static_cast<std::uint64_t>(std::numeric_limits<int>::max())||
+       SSL_set_fd(ssl.get(),static_cast<int>(socket))!=1)
+        fail(Reason::Tls,"Cannot create TLS stream");
+    return ssl;
 }
 short tls_retry_event(int error,const char* failure){
     if(error==SSL_ERROR_WANT_READ)return POLLIN;
@@ -230,12 +272,18 @@ void authenticate(SSL* ssl,const Options& o,Socket socket){
         wait_socket(socket,tls_retry_event(error,"TV TLS authentication failed"),deadline);
     }
     X509* cert=SSL_get0_peer_certificate(ssl);
-    std::array<unsigned char,32> digest{},expected{};unsigned size=0;
-    if(!cert||SSL_get_verify_result(ssl)!=X509_V_OK||X509_digest(cert,EVP_sha256(),digest.data(),&size)!=1||size!=32)
+    if(!cert||SSL_get_verify_result(ssl)!=X509_V_OK)
         fail(Reason::Tls,"TV client certificate required");
-    auto nibble=[](char c){return c>='0'&&c<='9'?c-'0':c>='a'&&c<='f'?c-'a'+10:c-'A'+10;};
-    for(std::size_t i=0;i<32;++i)expected[i]=static_cast<unsigned char>((nibble(o.pin[2*i])<<4)|nibble(o.pin[2*i+1]));
-    if(CRYPTO_memcmp(expected.data(),digest.data(),digest.size())!=0)fail(Reason::Tls,"TV certificate pin mismatch");
+    if(!matches_pin(cert,o.pin))fail(Reason::Tls,"TV certificate pin mismatch");
+}
+void authenticate_upstream(SSL* ssl,Socket socket){
+    const auto deadline=now_ms()+5000;
+    for(;;){
+        ERR_clear_error();
+        const int rc=SSL_connect(ssl);
+        if(rc==1)return;
+        wait_socket(socket,tls_retry_event(SSL_get_error(ssl,rc),"Upstream TLS authentication failed"),deadline);
+    }
 }
 
 void observe_frames(Framer& framer,std::span<const std::uint8_t> data){
@@ -243,7 +291,7 @@ void observe_frames(Framer& framer,std::span<const std::uint8_t> data){
     catch(const bridge_wire::FrameError& error){fail(Reason::Frame,error.what());}
 }
 
-void relay(SSL* ssl,Socket tv,Socket core,const Options& o){
+void relay(SSL* ssl,Socket tv,Socket core,SSL* upstream,const Options& o){
     Queue to_tv,to_core;Framer observed,delivered,client_frames;
     PadCoalescer pads;
     bridge_wire::PadClassicArbiter arbiter;
@@ -271,6 +319,8 @@ void relay(SSL* ssl,Socket tv,Socket core,const Options& o){
 
     enum class Write { None,Classic,Pad };Write pending=Write::None;
     bool write_ready=true;short read_want=POLLIN,write_want=POLLOUT;
+    bool core_write_waiting=false;
+    short core_read_want=POLLIN,core_write_want=POLLOUT,core_ready=0;
     // A classic write length is frozen when the write is selected and stays
     // fixed across OpenSSL WANT_READ/WANT_WRITE retries.  The delivered framer
     // and to_tv queue do not change while a write is pending, so neither the
@@ -284,7 +334,7 @@ void relay(SSL* ssl,Socket tv,Socket core,const Options& o){
     std::int64_t tv_progress=now_ms(),core_progress=now_ms();
     std::int64_t partial_since=0,client_partial_since=0;
     std::int64_t last_core_byte=now_ms(),last_tv_byte=now_ms();
-    std::array<std::uint8_t,16384> buffer{};
+    std::array<std::uint8_t,16384> buffer{},core_buffer{};
     while(running){
         const auto now=now_ms();
         const bool focus=observed.active&&delivered.active&&observed.capture==delivered.capture;
@@ -390,11 +440,20 @@ void relay(SSL* ssl,Socket tv,Socket core,const Options& o){
             }
         }
 
-        if(!to_core.empty()){
+        if(!to_core.empty()&&core_read_want!=POLLOUT&&
+           (!core_write_waiting||(core_ready&core_write_want))){
+            // Queue::front stays at the same address and length across TLS write retries.
             const auto data=to_core.front();
-            const int rc=static_cast<int>(send(core,reinterpret_cast<const char*>(data.data()),static_cast<int>(data.size()),0));
-            if(rc>0){to_core.consume(static_cast<std::size_t>(rc));core_progress=now_ms();}
-            else if(rc==0||!would_block())fail(Reason::Transport,"Upstream write failed");
+            if(upstream)ERR_clear_error();
+            const int rc=upstream?SSL_write(upstream,data.data(),static_cast<int>(data.size())):
+                static_cast<int>(send(core,reinterpret_cast<const char*>(data.data()),static_cast<int>(data.size()),0));
+            if(rc>0){
+                core_write_waiting=false;core_write_want=POLLOUT;
+                to_core.consume(static_cast<std::size_t>(rc));core_progress=now_ms();
+            }else if(upstream){
+                core_write_waiting=true;
+                core_write_want=tls_retry_event(SSL_get_error(upstream,rc),"Upstream TLS write failed");
+            }else if(rc==0||!would_block())fail(Reason::Transport,"Upstream write failed");
         }
 
         const bool can_read_tv=pending==Write::None&&to_core.bytes<=QueueLimit-buffer.size();
@@ -402,14 +461,19 @@ void relay(SSL* ssl,Socket tv,Socket core,const Options& o){
         short tv_events=0;
         if(can_read_tv)tv_events|=read_want;
         if(pending!=Write::None&&!write_ready)tv_events|=write_want;
-        const short core_events=static_cast<short>((to_tv.bytes<=QueueLimit-buffer.size()?POLLIN:0)|(!to_core.empty()?POLLOUT:0));
+        const bool can_read_core=!core_write_waiting&&to_tv.bytes<=QueueLimit-core_buffer.size();
+        const bool core_buffered=upstream&&can_read_core&&core_read_want==POLLIN&&SSL_pending(upstream)>0;
+        short core_events=can_read_core?core_read_want:0;
+        if(!to_core.empty()&&core_read_want!=POLLOUT)core_events|=core_write_want;
         std::array<PollFd,2> fds{{{tv,tv_events,0},{core,core_events,0}}};
         // Drain immediately when unblocked work remains.  A write that returned
         // WANT_WRITE is excluded so a backpressured socket is never spun on.
         const bool more_work=pending==Write::None&&(!to_tv.empty()||(focus&&delivered.boundary()&&!pads.empty()));
-        int timeout=buffered||more_work?0:focus?static_cast<int>(std::max<std::int64_t>(0,std::min<std::int64_t>(next_sample-now_ms(),250))):250;
+        int timeout=buffered||core_buffered||more_work?0:focus?static_cast<int>(std::max<std::int64_t>(0,std::min<std::int64_t>(next_sample-now_ms(),250))):250;
+        core_ready=0;
         const int rc=poll_sockets(fds.data(),2,timeout);
         if(rc<0){if(would_block())continue;fail(Reason::Transport,"Relay poll failed");}
+        core_ready=fds[1].revents;
         for(const auto& fd:fds)if(fd.revents&(POLLERR|POLLHUP|POLLNVAL))fail(Reason::Transport,"Relay peer closed");
         if(pending!=Write::None&&(fds[0].revents&write_want))write_ready=true;
 
@@ -423,11 +487,16 @@ void relay(SSL* ssl,Socket tv,Socket core,const Options& o){
                 read_want=tls_retry_event(SSL_get_error(ssl,count),"TV TLS read closed");
             }
         }
-        if((fds[1].revents&POLLIN)&&to_tv.bytes<=QueueLimit-buffer.size()){
-            const int count=static_cast<int>(recv(core,reinterpret_cast<char*>(buffer.data()),static_cast<int>(buffer.size()),0));
+        if(can_read_core&&(core_buffered||(core_ready&core_read_want))){
+            if(upstream)ERR_clear_error();
+            const int count=upstream?SSL_read(upstream,core_buffer.data(),static_cast<int>(core_buffer.size())):
+                static_cast<int>(recv(core,reinterpret_cast<char*>(core_buffer.data()),static_cast<int>(core_buffer.size()),0));
             if(count>0){
-                const std::span<const std::uint8_t> data(buffer.data(),static_cast<std::size_t>(count));
+                core_read_want=POLLIN;
+                const std::span<const std::uint8_t> data(core_buffer.data(),static_cast<std::size_t>(count));
                 observe_frames(observed,data);to_tv.push(Bytes(data.begin(),data.end()));last_core_byte=now_ms();
+            }else if(upstream){
+                core_read_want=tls_retry_event(SSL_get_error(upstream,count),"Upstream TLS read closed");
             }else if(count==0||!would_block())fail(Reason::Transport,"Upstream closed");
         }
     }
@@ -448,16 +517,14 @@ void bound_send_buffer(Socket tv){
     }
     std::cerr<<"TV send buffer: requested 16384, effective "<<effective<<" bytes (best effort)\n";
 }
-void session(SSL_CTX* ctx,Socket tv,const Options& o){
+void session(SSL_CTX* ctx,SSL_CTX* upstream_ctx,Socket tv,const Options& o){
     nonblocking(tv);
     // Bound the TV send buffer so a slow reader applies TCP backpressure
     // instead of the kernel absorbing an unbounded backlog.  This keeps the
     // relay within a small in-flight window and lets controller arbitration
     // interleave with classic delivery at the reader's pace.
     bound_send_buffer(tv);
-    Stream ssl(SSL_new(ctx),SSL_free);
-    if(!ssl||static_cast<std::uint64_t>(tv)>static_cast<std::uint64_t>(std::numeric_limits<int>::max())||SSL_set_fd(ssl.get(),static_cast<int>(tv))!=1)
-        fail(Reason::Tls,"Cannot create TV TLS stream");
+    auto ssl=stream(ctx,tv);
     authenticate(ssl.get(),o,tv);
     OwnedSocket core(socket(AF_INET,SOCK_STREAM,IPPROTO_TCP));
     if(core.value==InvalidSocket)fail(Reason::Transport,"Cannot open upstream socket");
@@ -472,13 +539,18 @@ void session(SSL_CTX* ctx,Socket tv,const Options& o){
     socklen_t length=sizeof(error);
 #endif
     if(getsockopt(core.value,SOL_SOCKET,SO_ERROR,reinterpret_cast<char*>(&error),&length)!=0||error)fail(Reason::Transport,"Loopback upstream unavailable");
-    relay(ssl.get(),tv,core.value,o);
+    Stream upstream(nullptr,SSL_free);
+    if(upstream_ctx){
+        upstream=stream(upstream_ctx,core.value);
+        authenticate_upstream(upstream.get(),core.value);
+    }
+    relay(ssl.get(),tv,core.value,upstream.get(),o);
 }
 }
 
 int main(int argc,char** argv){
     if(argc==2&&(std::string(argv[1])=="--help"||std::string(argv[1])=="--version")){
-        std::cout<<"Synergy input bridge 0.4.2\n--ca PEM --cert PEM --key PEM --client-sha256 HEX [--listen PRIVATE_IPV4] [--port 24801] [--upstream-port 24800] [--fixture FILE]\nXInput forwarding while TV focus is captured; PC-side controller suppression is not provided.\n";return 0;
+        std::cout<<"Synergy input bridge 0.4.2\n--ca PEM --cert PEM --key PEM --client-sha256 HEX [--listen PRIVATE_IPV4] [--port 24801] [--upstream-port 24800] [--fixture FILE]\nOptional upstream TLS: --upstream-cert PEM --upstream-key PEM --upstream-server-sha256 HEX\nXInput forwarding while TV focus is captured; PC-side controller suppression is not provided.\n";return 0;
     }
 #ifdef _WIN32
     WSADATA data{};if(WSAStartup(MAKEWORD(2,2),&data)!=0)return 2;
@@ -488,7 +560,18 @@ int main(int argc,char** argv){
 #endif
     std::signal(SIGINT,[](int){running=false;});std::signal(SIGTERM,[](int){running=false;});
     try{
-        const auto o=options(argc,argv);auto ctx=context(o);
+        auto o=options(argc,argv);
+        auto ctx=context(TLS_server_method(),o.cert,o.key);
+        if(SSL_CTX_load_verify_locations(ctx.get(),o.ca.c_str(),nullptr)!=1)
+            fail(Reason::Tls,"Invalid TV trust CA");
+        SSL_CTX_set_verify(ctx.get(),SSL_VERIFY_PEER|SSL_VERIFY_FAIL_IF_NO_PEER_CERT,nullptr);
+        Context upstream_ctx(nullptr,SSL_CTX_free);
+        if(!o.upstream_pin.empty()){
+            upstream_ctx=context(TLS_client_method(),o.upstream_cert,o.upstream_key);
+            SSL_CTX_set_verify(upstream_ctx.get(),SSL_VERIFY_PEER,nullptr);
+            SSL_CTX_set_options(upstream_ctx.get(),SSL_OP_NO_RENEGOTIATION);
+            SSL_CTX_set_cert_verify_callback(upstream_ctx.get(),verify_upstream,&o.upstream_pin);
+        }
         OwnedSocket listener(socket(AF_INET,SOCK_STREAM,IPPROTO_TCP));
         if(listener.value==InvalidSocket)fail(Reason::Transport,"Cannot open listener");
         int yes=1;
@@ -511,7 +594,7 @@ int main(int argc,char** argv){
             if(rc<0){if(would_block())continue;fail(Reason::Transport,"Listener poll failed");}
             if(!(item.revents&POLLIN))continue;
             OwnedSocket tv(accept(listener.value,nullptr,nullptr));if(tv.value==InvalidSocket)continue;
-            try{session(ctx.get(),tv.value,o);}catch(const std::exception& error){report("Session end:",error);}
+            try{session(ctx.get(),upstream_ctx.get(),tv.value,o);}catch(const std::exception& error){report("Session end:",error);}
         }
         return 0;
     }catch(const std::exception& error){report("Bridge error:",error);return 2;}

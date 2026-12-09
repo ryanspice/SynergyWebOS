@@ -110,6 +110,32 @@ There is no TLS-to-plaintext fallback. Direct classic mode remains available
 when the bridge option is disabled. Upgrade the private TV daemon along with
 the app before configuring new fields; leave the accepted 0.4.0 runtime retained.
 
+### Authenticated Dragon upstream
+
+For an isolated Dragon trial, add all three options to the bridge command:
+
+```text
+--upstream-cert DRAGON_CLIENT_CERT.pem --upstream-key DRAGON_CLIENT_KEY.pem --upstream-server-sha256 DRAGON_SERVER_CERT_DER_SHA256
+```
+
+Use a separate client certificate and private key for Dragon. Obtain and verify
+the SHA-256 fingerprint of the Dragon server's public certificate locally
+before starting the bridge, and enter its 64 hex digits without separators.
+Enable Synergy 1 compatibility in the disposable Dragon profile with encryption
+and client certificate verification enabled. Add the TV client's exact
+classic screen name in Dragon. When Dragon asks to accept the legacy client
+certificate, compare it with the separate Dragon client certificate before
+accepting. The bridge will use that same identity on the next connection.
+
+The bridge checks the upstream server's exact certificate pin and validity
+during TLS setup, before it presents the client certificate. A mismatched pin,
+refused enrollment, or plaintext upstream ends the session. Set a new pin only
+after verifying an intentional server certificate change. The existing TV-facing
+CA, certificates, and pin remain a separate trust relationship.
+
+TLS 1.2 and 1.3 are covered with a synthetic upstream requiring client
+certificates. Live Dragon enrollment and physical input still need acceptance.
+
 For Linux conformance tests only, `--fixture FILE` supplies up to four text rows:
 `slot connected buttons lx ly rx ry lt rt`, using decimal numbers and the wire
 coordinate convention. Fixture mode is restricted to loopback. Replace the
