@@ -1,5 +1,19 @@
 # Native continuation — do not restart the implementation
 
+## Current testing branch
+
+Start with the [Dragon candidate test plan](../docs/dragon-test-candidate.md).
+The post-tag mainline, default-off repeat compatibility and LS2 ownership work
+are source for testing; neither the tagged IPK nor a host result verifies this
+combination on a TV. The earlier repository move and source review recovered
+first-party changes and retained private research and rollback evidence. They
+did not establish live Dragon interoperability, authorize provisioning, or make
+the raw research suitable for redistribution. Keep the secondary laptop out of
+the first trial. Private runtime versioning and full package-envelope modes must
+be checked before any install, including a test install.
+
+## Dated 0.4.1 candidate and 0.4.0 hardware records
+
 **Next release scope:** [0.4.1 focused PC input forwarding](../native/docs/INPUT-0.4.1.md).
 The 0.4.1 candidate and native PC XInput/mTLS companion are implemented and built;
 the task's LEAD-SYNTHESIS and verification reports are in
@@ -24,6 +38,9 @@ Owner request: rebuild Synergy TV on the same native foundation as Spice Home C+
 and SkiFree. This is implemented under `native/`; 0.3.4 source is retained as migration reference, with the dock removed.
 
 ## Next bounded task
+
+This is the **historical first-build task**, not a current instruction to redo
+the initial 0.4.0 work or to exclude implemented optional mTLS/absolute input.
 
 Build the native candidate with the **existing verified SkiFree/Spice Home ARM32
 SDK**, not a new speculative toolchain. Locate actual SDK/runtime paths locally;

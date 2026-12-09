@@ -5,7 +5,9 @@ import json
 import fnmatch
 import os
 import re
+import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -13,12 +15,42 @@ def source_matches(pattern):
     # Ignore local evidence/release trees before traversing their dependencies.
     # Match both file and directory names, as Path.rglob did previously.
     for folder, directories, files in os.walk(ROOT):
-        directories[:] = [name for name in directories if name not in ('.ai', 'dist')]
+        ignored = {'.ai', 'dist', '.git', 'node_modules'}
+        if Path(folder) == ROOT:
+            ignored.update({'research', 'synergy-webos'})
+        directories[:] = [name for name in directories if name not in ignored]
         for name in directories + files:
             if fnmatch.fnmatch(name, pattern):
                 yield Path(folder) / name
 
 class BundleTests(unittest.TestCase):
+    def test_source_scan_prunes_local_storage_but_keeps_source(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            excluded = ['.ai', 'dist', '.git', 'node_modules', 'research', 'synergy-webos']
+            for name in excluded:
+                folder = root/name/'nested'
+                folder.mkdir(parents=True)
+                (folder/'archived.ttf').touch()
+                (folder/'archived-tvdock').mkdir()
+            source = root/'app'/'research'
+            source.mkdir(parents=True)
+            (source/'owned.ttf').touch()
+            (source/'owned-tvdock').mkdir()
+            visited = []
+            walk = os.walk
+            def observed_walk(path):
+                for folder, directories, files in walk(path):
+                    visited.append(Path(folder).relative_to(root))
+                    yield folder, directories, files
+            with patch(__name__+'.ROOT', root), patch('os.walk', observed_walk):
+                fonts = list(source_matches('*.ttf'))
+                docks = list(source_matches('*tvdock*'))
+            self.assertEqual(fonts, [source/'owned.ttf'])
+            self.assertEqual(docks, [source/'owned-tvdock'])
+            self.assertFalse(any(path.parts and path.parts[0] in excluded for path in visited))
+            self.assertIn(Path('app/research'), visited)
+
     def test_dock_package_absent(self):
         self.assertFalse((ROOT/'dock').exists())
         self.assertFalse(list(source_matches('*tvdock*')))

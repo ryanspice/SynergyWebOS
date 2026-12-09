@@ -1,8 +1,9 @@
-> **Historical 0.3.4 documentation.** For the native 0.4.0 candidate, start at [the current README](../README.md) and [native verification](../native/docs/VERIFICATION.md). Dock references are historical; the dock has been removed from this bundle. Do not use legacy web-packaging instructions to produce a native release.
+> **Decision registry, not a current-status dashboard.** Early scaffold entries retain their dated 0.3.4 assumptions; D-011/D-012 remain operative native decisions unless explicitly superseded. Follow [the current README](../README.md) and [native input scope](../native/docs/INPUT-0.4.1.md) for current work. Historical create/init/rewrite/deploy instructions grant no new authority.
 
 # Decisions and recorded exceptions
 
-Newest first. Each entry: id, date, decision, owner, review condition.
+Oldest first. Each entry: id, date, decision, owner, review condition. Dated
+corrections distinguish preserved original rationale from current guidance.
 
 ---
 
@@ -111,6 +112,13 @@ Newest first. Each entry: id, date, decision, owner, review condition.
 
 ## D-009 — Attribution email: no private address required for publication
 
+**Correction — 2026-11-21:** doing nothing or enabling GitHub email privacy does
+not rewrite author/committer addresses already stored in commit objects. Set an
+approved repository-local noreply identity for future commits if desired; any
+historical rewrite needs separate authorization. The original issuance-time
+options below are preserved, not instructions to execute against current history.
+Source: [GitHub commit-email guidance](https://docs.github.com/en/account-and-profile/how-tos/email-preferences/setting-your-commit-email-address).
+
 - **Date:** 2026-10-31
 - **Context:** the initial commit used the machine's existing Git identity
   (a personal address). Git history records the email, so a public repository
@@ -129,6 +137,12 @@ Newest first. Each entry: id, date, decision, owner, review condition.
 - **Review:** before the first public push; a private repo needs no change.
 
 ## D-010 — Licence metadata and GitHub Terms remain an account-owner decision
+
+**Correction — 2026-11-21:** the original general OSI-license requirement below
+is unsupported by the cited platform terms. MIT is the project's chosen license,
+not a GitHub-imposed requirement inferred from Terms D.5/D.6. This corrects the
+rationale without changing the project license or rewriting the dated record.
+Source: [GitHub Terms](https://docs.github.com/en/site-policy/github-terms/github-terms-of-service).
 
 - **Date:** 2026-10-31
 - **Context:** GitHub's Terms require public repositories containing "software"

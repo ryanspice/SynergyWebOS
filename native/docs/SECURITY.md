@@ -16,7 +16,11 @@ Direct classic Synergy 1.4 is plaintext and requires explicit consent. Optional
 CA and expected server identity. The companion also validates the client CA and
 an explicit SHA-256 fingerprint of the TV certificate before opening the
 loopback-only upstream Synergy connection. There is no TLS-to-plaintext fallback.
-This is our bridge protocol, not proprietary Synergy TLS support.
+The TV-facing bridge protocol and the optional classic TLS connection from the
+companion to Dragon are separate. The latter uses a dedicated client credential
+and an operator-verified SHA-256 pin for the upstream server leaf certificate.
+The pin is checked before the client certificate is presented. See the
+[companion guide](../../desktop/input-bridge/README.md#authenticated-dragon-upstream).
 
 On the TV, pairing PEMs must be regular files, mode 0600, owned by the daemon
 user. Checked descriptors supply the bytes used for parsing; private key memory

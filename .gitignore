@@ -216,3 +216,10 @@ native/verification/
 .ai/
 __pycache__/
 *.pyc
+
+# Local-only research and preserved prototype storage after the repository move.
+# These contain proprietary/private material; ignore the whole root, not only
+# selected file extensions. Originals remain protected and are never staged.
+/research/
+/synergy-webos/
+/synergy-tv-0.3.4.tar

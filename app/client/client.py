@@ -50,6 +50,16 @@ BTN_SIDE = 0x113
 BTN_EXTRA = 0x114
 BUS_USB = 0x03
 
+# Synergy button 1..5 -> Linux evdev mouse button. Kept at module scope so a
+# protocol packet does not allocate a fresh mapping on every button event.
+MOUSE_BUTTON_CODES: Dict[int, int] = {
+    1: BTN_LEFT,
+    2: BTN_MIDDLE,
+    3: BTN_RIGHT,
+    4: BTN_SIDE,
+    5: BTN_EXTRA,
+}
+
 # _IOC constants from asm-generic/ioctl.h.
 _IOC_NRBITS = 8
 _IOC_TYPEBITS = 8
@@ -344,21 +354,33 @@ class SynergyClient:
         self.cycle_at = 0.0
         self.cycle_lock = threading.Lock()
 
+    @staticmethod
+    def _luna_launch(app_id: str) -> int:
+        """Send a luna:// launch request and return the luna-send exit code.
+
+        Shared by the Windows-key HOME action and Alt+Tab app switching so both
+        use the same parameter encoding, timeout and stream redirection. A
+        launch failure is reported by the caller, which owns the log message;
+        exceptions propagate so the caller keeps its existing error contract.
+        """
+        params = json.dumps({"id": app_id}, separators=(",", ":"))
+        result = subprocess.run(
+            [LUNA_SEND, "-n", "1", "-f", HOME_LAUNCH_URI, params],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=2.5,
+            check=False,
+        )
+        return result.returncode
+
     def _launch_home(self) -> None:
-        params = json.dumps({"id": HOME_APP}, separators=(",", ":"))
         try:
-            result = subprocess.run(
-                [LUNA_SEND, "-n", "1", "-f", HOME_LAUNCH_URI, params],
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=2.5,
-                check=False,
-            )
-            if result.returncode == 0:
+            code = self._luna_launch(HOME_APP)
+            if code == 0:
                 logging.info("System HOME launch requested")
             else:
-                logging.error("System HOME launch failed: luna-send exit %s", result.returncode)
+                logging.error("System HOME launch failed: luna-send exit %s", code)
         except (OSError, subprocess.SubprocessError) as exc:
             logging.error("System HOME launch failed: %s", exc)
         finally:
@@ -494,17 +516,9 @@ class SynergyClient:
         return json.loads(result.stdout)
 
     def _launch_app(self, app_id: str) -> bool:
-        params = json.dumps({"id": app_id}, separators=(",", ":"))
-        result = subprocess.run(
-            [LUNA_SEND, "-n", "1", "-f", HOME_LAUNCH_URI, params],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            timeout=2.5,
-            check=False,
-        )
-        if result.returncode != 0:
-            logging.error("ALT-TAB launch failed: luna-send exit %s", result.returncode)
+        code = self._luna_launch(app_id)
+        if code != 0:
+            logging.error("ALT-TAB launch failed: luna-send exit %s", code)
             return False
         return True
 
@@ -843,13 +857,7 @@ class SynergyClient:
 
     @staticmethod
     def _mouse_button(button: int) -> Optional[int]:
-        return {
-            1: BTN_LEFT,
-            2: BTN_MIDDLE,
-            3: BTN_RIGHT,
-            4: BTN_SIDE,
-            5: BTN_EXTRA,
-        }.get(button)
+        return MOUSE_BUTTON_CODES.get(button)
 
     @staticmethod
     def _wheel_steps(value: int) -> int:
