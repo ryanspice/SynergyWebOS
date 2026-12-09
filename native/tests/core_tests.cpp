@@ -402,7 +402,8 @@ namespace {
         int wait_calls=0;
         std::vector<short> wait_events;
     };
-    HandshakeOutcome run_tls(TlsServer& server,int client_fd,const Config& config){
+    HandshakeOutcome run_tls(TlsServer& server,int client_fd,const Config& config,
+                             TlsTrust trust=TlsTrust::BridgeCa,const std::string& pin=""){
         HandshakeOutcome outcome;
         TlsClient::Wait wait=[&](short event,int64_t deadline){
             outcome.wait_events.push_back(event);
@@ -411,7 +412,7 @@ namespace {
             if(!server.accepted)server.pump();
         };
         try{
-            TlsClient client(client_fd,config,wait);
+            TlsClient client(client_fd,config,wait,trust,pin);
             outcome.client_ok=true;
             server.finish();
             const Bytes ping=b("PING");
@@ -434,6 +435,7 @@ namespace {
         for(const char* fragment:{
             "Authenticated input bridge TLS connection failed",
             "Input bridge peer authentication failed",
+            "Pinned TLS connection failed","Pinned leaf verification failed",
             "server accept failed","handshake pump bound exceeded","handshake deadline exhausted"})
             if(message.find(fragment)!=std::string::npos)return true;
         return false;
@@ -1805,6 +1807,61 @@ namespace {
                 check(outcome.client_ok&&outcome.error.empty(),"trusted IP-SAN mTLS handshake succeeds");
                 check(server.accepted&&server.verify_ok,"IP identity chain and client verified");
                 check(server.sni.empty(),"IP identity does not emit DNS SNI");
+            }
+            {
+                // PinnedLeaf policy (Dragon-first P2a): exact leaf pin is the
+                // trust anchor; no CA store and no hostname identity needed.
+                auto pin_of=[&](const std::string& pem){
+                    X509* cert=cert_from_pem(pem);
+                    std::array<unsigned char,32> digest{};unsigned size=0;
+                    const bool ok=X509_digest(cert,EVP_sha256(),digest.data(),&size)==1&&size==digest.size();
+                    X509_free(cert);
+                    if(!ok)throw std::runtime_error("fixture pin digest");
+                    static constexpr char digits[]="0123456789abcdef";
+                    std::string pin;pin.reserve(64);
+                    for(auto byte:digest){pin+=digits[byte>>4];pin+=digits[byte&15];}
+                    return pin;
+                };
+                {
+                    BorrowedSockets socks;
+                    TlsServer server=trusted_server(socks.peer);
+                    Config config=tls_config("bridge.test");
+                    config.bridge_ca_file=fixture.dir+"/absent-ca.pem";
+                    HandshakeOutcome outcome=run_tls(server,socks.local,config,
+                        TlsTrust::PinnedLeaf,pin_of(fixture.server_cert_pem));
+                    check(outcome.client_ok&&outcome.error.empty(),
+                          "pinned leaf handshake succeeds without a CA bundle");
+                    check(server.accepted&&server.peer_certificate,
+                          "pinned client certificate is presented and verified by the server");
+                    check(server.sni.empty(),"pinned leaf policy emits no SNI");
+                    check(server.received==b("PING")&&outcome.payload_ok,
+                          "application payload exchanged over pinned leaf");
+                }
+                {
+                    BorrowedSockets socks;
+                    TlsServer server=trusted_server(socks.peer);
+                    HandshakeOutcome outcome=run_tls(server,socks.local,tls_config("bridge.test"),
+                        TlsTrust::PinnedLeaf,pin_of(fixture.wrong_server_cert_pem));
+                    check(!outcome.client_ok&&expected_tls_failure(outcome.error),
+                          "wrong pinned leaf is rejected during handshake");
+                }
+                {
+                    BorrowedSockets socks;
+                    TlsServer server(socks.peer,fixture.wrong_server_cert_pem,
+                                     fixture.wrong_server_key_pem,fixture.ca_pem,true);
+                    HandshakeOutcome outcome=run_tls(server,socks.local,tls_config("bridge.test"),
+                        TlsTrust::PinnedLeaf,pin_of(fixture.wrong_server_cert_pem));
+                    check(outcome.client_ok&&outcome.error.empty(),
+                          "pinned leaf from an untrusted CA is accepted by pin alone");
+                }
+                {
+                    BorrowedSockets socks;
+                    TlsServer server=trusted_server(socks.peer);
+                    HandshakeOutcome outcome=run_tls(server,socks.local,tls_config("bridge.test"),
+                        TlsTrust::PinnedLeaf,"not-a-pin");
+                    check(!outcome.client_ok&&outcome.error.find("Invalid pinned leaf fingerprint")!=std::string::npos,
+                          "malformed pinned leaf fingerprint fails closed");
+                }
             }
             {
                 BorrowedSockets socks;
