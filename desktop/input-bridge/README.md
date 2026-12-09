@@ -121,6 +121,11 @@ For an isolated Dragon trial, add all three options to the bridge command:
 Use a separate client certificate and private key for Dragon. Obtain and verify
 the SHA-256 fingerprint of the Dragon server's public certificate locally
 before starting the bridge, and enter its 64 hex digits without separators.
+By default the bridge dials `127.0.0.1` upstream. If Dragon's Core listener is
+bound to a host LAN or Tailscale address instead, add
+`--upstream-host THAT_IPV4` (numeric IPv4 only); a non-loopback upstream is
+accepted only when all three upstream TLS options are configured, and the
+exact server pin still gates every connection.
 Enable Synergy 1 compatibility in the disposable Dragon profile with encryption
 and client certificate verification enabled. Add the TV client's exact
 classic screen name in Dragon. When Dragon asks to accept the legacy client

@@ -207,7 +207,11 @@ def check_upstream_tls(binary: str, folder: Path, certs: dict[str, Path]) -> Non
         rejected = subprocess.run(args + upstream_args[:-2], capture_output=True, text=True, timeout=4)
         check(rejected.returncode == 2 and "[CONFIG]" in rejected.stderr,
               "incomplete upstream TLS configuration refuses to start")
-        proxy = subprocess.Popen(args + upstream_args, stdout=subprocess.PIPE,
+        rejected = subprocess.run(args + ["--upstream-host", "192.0.2.1"],
+                                  capture_output=True, text=True, timeout=4)
+        check(rejected.returncode == 2 and "[CONFIG]" in rejected.stderr,
+              "plaintext non-loopback upstream refuses to start")
+        proxy = subprocess.Popen(args + upstream_args + ["--upstream-host", "127.0.0.1"], stdout=subprocess.PIPE,
                                  stderr=subprocess.PIPE, text=True)
         ready: list[str] = []
         assert proxy.stdout is not None

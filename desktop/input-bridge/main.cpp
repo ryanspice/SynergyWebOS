@@ -138,7 +138,7 @@ unsigned number(const std::string& text,unsigned low,unsigned high){
 }
 struct Options {
     std::string ca,cert,key,pin,listen="127.0.0.1",fixture;
-    std::string upstream_cert,upstream_key,upstream_pin;
+    std::string upstream_cert,upstream_key,upstream_pin,upstream_host="127.0.0.1";
     unsigned port=24801,upstream_port=24800;
 };
 bool valid_pin(const std::string& pin){
@@ -155,6 +155,10 @@ Options options(int argc,char** argv){
         else if(key=="--listen")o.listen=value;else if(key=="--fixture")o.fixture=value;
         else if(key=="--port")o.port=number(value,1,65535);
         else if(key=="--upstream-port")o.upstream_port=number(value,1,65535);
+        else if(key=="--upstream-host"){
+            if(value.empty())fail(Reason::Configuration,"Empty upstream host");
+            o.upstream_host=value;
+        }
         else if(key=="--upstream-cert"||key=="--upstream-key"||key=="--upstream-server-sha256"){
             if(value.empty())fail(Reason::Configuration,"Empty upstream TLS option");
             if(key=="--upstream-cert")o.upstream_cert=value;
@@ -175,6 +179,13 @@ Options options(int argc,char** argv){
     // 0xac1 is the top 12 bits of 172.16.0.0/12; 0xc0a8 is 192.168.0.0/16.
     if(!loop&&(ip>>24)!=10&&(ip>>20)!=0xac1&&(ip>>16)!=0xc0a8)fail(Reason::Configuration,"Listen address must be private LAN or loopback");
     if(!o.fixture.empty()&&!loop)fail(Reason::Configuration,"Synthetic fixture capture is loopback-only");
+    in_addr upstream{};if(inet_pton(AF_INET,o.upstream_host.c_str(),&upstream)!=1)fail(Reason::Configuration,"Upstream host must be numeric IPv4");
+    const auto upstream_ip=ntohl(upstream.s_addr);
+    // Dragon may bind its Core listener to a LAN/Tailscale address instead of
+    // loopback. A non-loopback upstream is allowed only with pinned upstream
+    // TLS; plaintext relay stays loopback-only.
+    if((upstream_ip>>24)!=127&&o.upstream_pin.empty())
+        fail(Reason::Configuration,"Non-loopback upstream requires upstream TLS pinning");
 #ifndef _WIN32
     if(o.fixture.empty())fail(Reason::Configuration,"Real capture requires Windows XInput; Linux supports loopback fixtures only");
 #endif
@@ -529,8 +540,8 @@ void session(SSL_CTX* ctx,SSL_CTX* upstream_ctx,Socket tv,const Options& o){
     OwnedSocket core(socket(AF_INET,SOCK_STREAM,IPPROTO_TCP));
     if(core.value==InvalidSocket)fail(Reason::Transport,"Cannot open upstream socket");
     nonblocking(core.value);sockaddr_in address{};address.sin_family=AF_INET;address.sin_port=htons(static_cast<std::uint16_t>(o.upstream_port));
-    address.sin_addr.s_addr=htonl(INADDR_LOOPBACK);
-    if(connect(core.value,reinterpret_cast<const sockaddr*>(&address),static_cast<AddressLength>(sizeof(address)))!=0&&!would_block())fail(Reason::Transport,"Loopback upstream connect failed");
+    if(inet_pton(AF_INET,o.upstream_host.c_str(),&address.sin_addr)!=1)fail(Reason::Configuration,"Upstream host must be numeric IPv4");
+    if(connect(core.value,reinterpret_cast<const sockaddr*>(&address),static_cast<AddressLength>(sizeof(address)))!=0&&!would_block())fail(Reason::Transport,"Upstream connect failed");
     wait_socket(core.value,POLLOUT,now_ms()+5000);
     int error=0;
 #ifdef _WIN32
@@ -538,7 +549,7 @@ void session(SSL_CTX* ctx,SSL_CTX* upstream_ctx,Socket tv,const Options& o){
 #else
     socklen_t length=sizeof(error);
 #endif
-    if(getsockopt(core.value,SOL_SOCKET,SO_ERROR,reinterpret_cast<char*>(&error),&length)!=0||error)fail(Reason::Transport,"Loopback upstream unavailable");
+    if(getsockopt(core.value,SOL_SOCKET,SO_ERROR,reinterpret_cast<char*>(&error),&length)!=0||error)fail(Reason::Transport,"Upstream unavailable");
     Stream upstream(nullptr,SSL_free);
     if(upstream_ctx){
         upstream=stream(upstream_ctx,core.value);
@@ -550,7 +561,7 @@ void session(SSL_CTX* ctx,SSL_CTX* upstream_ctx,Socket tv,const Options& o){
 
 int main(int argc,char** argv){
     if(argc==2&&(std::string(argv[1])=="--help"||std::string(argv[1])=="--version")){
-        std::cout<<"Synergy input bridge 0.4.2\n--ca PEM --cert PEM --key PEM --client-sha256 HEX [--listen PRIVATE_IPV4] [--port 24801] [--upstream-port 24800] [--fixture FILE]\nOptional upstream TLS: --upstream-cert PEM --upstream-key PEM --upstream-server-sha256 HEX\nXInput forwarding while TV focus is captured; PC-side controller suppression is not provided.\n";return 0;
+        std::cout<<"Synergy input bridge 0.4.2\n--ca PEM --cert PEM --key PEM --client-sha256 HEX [--listen PRIVATE_IPV4] [--port 24801] [--upstream-port 24800] [--fixture FILE]\nOptional upstream TLS: --upstream-cert PEM --upstream-key PEM --upstream-server-sha256 HEX [--upstream-host IPV4]\nXInput forwarding while TV focus is captured; PC-side controller suppression is not provided.\n";return 0;
     }
 #ifdef _WIN32
     WSADATA data{};if(WSAStartup(MAKEWORD(2,2),&data)!=0)return 2;
