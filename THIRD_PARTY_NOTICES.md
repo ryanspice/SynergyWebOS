@@ -30,6 +30,13 @@ part of a publishable source/package inventory.
 - "LG" and "webOS" are trademarks of LG Electronics. This project is not
   affiliated with or endorsed by LG Electronics.
 
+## Windows controls
+
+The optional Windows tray uses [NAudio](https://github.com/naudio/NAudio)
+for playback. NAudio.Wasapi and NAudio.Core 2.3.0 are MIT-licensed
+(© Mark Heath 2026). Retain the upstream copyright and MIT license
+when distributing these libraries. They are separate from the TV package.
+
 ## Runtime dependencies of the native app
 
 The native 0.4.1 app is C++20. Build/runtime dependencies are not relicensed by
