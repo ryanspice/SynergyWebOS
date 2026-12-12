@@ -473,6 +473,16 @@ namespace synergy {
         if(!active_)repeat_.remaining=0;
         return sent;
     }
+    void Session::accept_dragon_greeting(const Bytes& p){
+        if(hello_||p.size()!=11||!std::equal(p.begin(),p.begin()+7,"Synergy")||
+           u16(p,7)!=1||u16(p,9)!=8||config_.name.empty()||config_.name.size()>63)
+            throw std::runtime_error("Unsupported Dragon Core greeting");
+        Bytes reply=p;
+        put32(reply,static_cast<uint32_t>(config_.name.size()));
+        reply.insert(reply.end(),config_.name.begin(),config_.name.end());
+        send_(reply);
+        hello_=true;
+    }
     bool Session::handle(const Bytes& p,int64_t now,int64_t processing_now){
         if(processing_now<0)processing_now=now;
         while(pending())pump(now,repeat_.remaining);

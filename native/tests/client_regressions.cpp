@@ -19,6 +19,10 @@
 namespace {
 thread_local bool client_thread=false;
 std::atomic<unsigned> repeats=0,read_polls=0;
+std::atomic<unsigned> writes=0;
+// Written exclusively by the input worker and inspected after join.
+int moves=0,buttons=0;
+bool in_order=true;
 std::atomic<unsigned> input_factory_calls=0;
 std::atomic<int> input_factory_width=0,input_factory_height=0;
 std::atomic<size_t> received=0;
@@ -30,8 +34,15 @@ struct SlowInput final:synergy::Input {
         if(value==2){++repeats;std::this_thread::sleep_for(std::chrono::microseconds(delay_us));}
         if(code==30&&value==0)released=true;
     }
-    void button(int,int)override{}
-    void move(int,int)override{}
+    void button(int code,int value)override{
+        in_order &= code==0x110 && ((buttons==0 && value==1 && moves==128) ||
+                                   (buttons==1 && value==0 && moves==384));
+        ++buttons;
+    }
+    void move(int dx,int dy)override{
+        in_order &= dx==1 && dy==1;
+        ++moves;
+    }
     void wheel(int,int)override{}
 };
 synergy::Bytes bytes(std::string_view s){return {s.begin(),s.end()};}
@@ -49,7 +60,7 @@ void exact(int fd,void* p,size_t n){
     auto* b=static_cast<char*>(p);
     while(n){auto got=recv(fd,b,n,0);if(got<=0)throw std::runtime_error("fixture receive");b+=got;n-=static_cast<size_t>(got);}
 }
-void consume(int fd){uint32_t n=0;exact(fd,&n,4);n=ntohl(n);if(n>1024)throw std::runtime_error("fixture response");synergy::Bytes p(n);exact(fd,p.data(),p.size());}
+synergy::Bytes consume(int fd){uint32_t n=0;exact(fd,&n,4);n=ntohl(n);if(n>1024)throw std::runtime_error("fixture response");synergy::Bytes p(n);exact(fd,p.data(),p.size());return p;}
 synergy::Bytes key(const char* cmd,unsigned id,unsigned count=0){
     auto p=bytes(cmd);put16(p,id);put16(p,0);
     if(std::string_view(cmd)=="DKRP")put16(p,count);
@@ -65,6 +76,12 @@ template<class F>void wait(F predicate,int timeout=10000){
 long rss(){std::ifstream f("/proc/self/statm");long total=0,resident=0;f>>total>>resident;return resident*sysconf(_SC_PAGESIZE);}
 }
 extern "C" ssize_t __real_recv(int,void*,size_t,int);
+extern "C" ssize_t __real_send(int,const void*,size_t,int);
+extern "C" ssize_t __wrap_send(int fd,const void* b,size_t n,int flags){
+    const auto sent=__real_send(fd,b,n,flags);
+    if(client_thread&&sent>0)++writes;
+    return sent;
+}
 extern "C" ssize_t __wrap_recv(int fd,void* b,size_t n,int flags){
     const auto got=__real_recv(fd,b,n,flags);
     if(client_thread&&got>0)received+=static_cast<size_t>(got);
@@ -89,6 +106,9 @@ std::unique_ptr<Input> make_input(bool dry_run,std::function<void()> on_event,in
 int main(int argc,char** argv){
     if(argc!=2)return 2;
     const std::string mode=argv[1];
+    const bool mixed_motion=mode=="motion-order";
+    const bool motion_test=mode=="motion"||mixed_motion;
+    constexpr unsigned keepalive_at=451;
     delay_us=mode=="slice"?20000:mode=="alt"?21000:mode=="memory"?250:1000;
     const unsigned repeat_count=(mode=="memory"||mode=="overflow"||mode=="byte-limit")?65535:256;
     // Allocate the fixture's reusable frame before the baseline memory sample.
@@ -108,7 +128,34 @@ int main(int argc,char** argv){
             auto hello=bytes("Synergy");put16(hello,1);put16(hello,4);transmit(fd,hello);consume(fd);
             transmit(fd,bytes("QINF"));consume(fd);
             auto enter=bytes("CINN");put16(enter,0);put16(enter,0);enter.insert(enter.end(),{0,0,0,1});put16(enter,0);transmit(fd,enter);consume(fd);
-            if(mode!="idle"){
+            if(motion_test){
+                writes=0;
+                synergy::Bytes burst;
+                auto append=[&](const synergy::Bytes& p){auto f=synergy::frame(p);burst.insert(burst.end(),f.begin(),f.end());};
+                for(unsigned i=1;i<=512;++i){
+                    auto p=bytes(i%2?"DMMV":"DMRM");
+                    put16(p,i%2?i:1);put16(p,i%2?i:1);append(p);
+                    if(i==128||i==384){auto button=bytes(i==128?"DMDN":"DMUP");button.push_back(1);append(button);}
+                    // Split a batch three moves after a 32-reply boundary.
+                    if(mixed_motion&&i==keepalive_at)append(bytes("CALV"));
+                }
+                send_all(fd,burst);
+                // Wait for all ACKs before sending anything else. A partial
+                // final batch must not stay buffered waiting for more motion.
+                for(unsigned i=1;i<=514;++i){
+                    if(consume(fd)!=bytes("CNOP"))throw std::runtime_error("motion reply");
+                    // Both button ACKs precede the keepalive. The last 61
+                    // moves must also flush before the next single motion.
+                    if(mixed_motion&&i==keepalive_at+2){
+                        if(consume(fd)!=bytes("CALV")||consume(fd)!=bytes("CNOP"))
+                            throw std::runtime_error("keepalive out of order");
+                    }
+                }
+                auto single=bytes("DMRM");put16(single,1);put16(single,1);transmit(fd,single);
+                if(consume(fd)!=bytes("CNOP"))throw std::runtime_error("single motion reply");
+                transmit(fd,bytes("COUT"));
+                if(consume(fd)!=bytes("CNOP"))throw std::runtime_error("leave reply");
+            }else if(mode!="idle"){
                 transmit(fd,key("DKDN",'a'));consume(fd);
                 synergy::Bytes packet;
                 auto append=[&](const synergy::Bytes& p){auto f=synergy::frame(p);packet.insert(packet.end(),f.begin(),f.end());};
@@ -157,6 +204,11 @@ int main(int argc,char** argv){
         std::cout<<"mode="<<mode<<" fake_repeat_us="<<delay_us<<" repeats_before_stop="<<before<<" repeats_after_stop="<<repeats
                  <<" stop_join_ms="<<ms<<" client_received_bytes="<<received<<" rss_baseline="<<baseline<<" rss_sample="<<peak
                  <<" read_polls="<<read_polls<<" ingress_peak_bytes="<<ingress_peak<<" rss_gate="<<rss_is_comparable<<" client_error="<<client_error<<" platform_message="<<platform.snapshot().get("message").str()<<" real_input=false\n";
+        if(motion_test){
+            std::cout<<"moves="<<moves<<" buttons="<<buttons<<" in_order="<<in_order
+                     <<" responses="<<(mixed_motion?518:516)<<" writes="<<writes<<'\n';
+            return moves==513 && buttons==2 && in_order && writes>0 && writes<128 && client_error.empty()?0:1;
+        }
         if(mode=="slice")return ms<150&&repeats<=before+1?0:1;
         if(mode=="memory")return before<65535&&received>=8*large_frame.size()&&ingress_peak>=11&&ingress_peak<=256*1024&&(!rss_is_comparable||peak-baseline<4*1024*1024)?0:1;
         if(mode=="timer"||mode=="alt"||mode=="release")return repeats==256&&!platform.snapshot().get("message").str().starts_with("DRY RUN: home")?0:1;
