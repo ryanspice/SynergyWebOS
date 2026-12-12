@@ -6,14 +6,28 @@
 [![MIT license](docs/media/badges/license.svg)](LICENSE)
 [![Host verified, candidate TV acceptance pending](docs/media/badges/verification.svg)](native/docs/VERIFICATION.md)
 
-**Use your computer’s keyboard and mouse on a rooted LG webOS TV.**
-Move the pointer across a screen edge to enter the TV, then cross back to the computer. A native C++ app manages the connection. A separate daemon delivers input through Linux uinput.
+**Share your keyboard and mouse with a rooted LG webOS TV. Listen to the TV through your PC.**
 
-**Direct Dragon input is experimental.** On an LG C3, the standalone development receiver joined a Dragon 4.1.0 profile and the tester confirmed pointer entry and return through two small corner zones. The receiver is separate from the 0.4.1 app package. The packaged candidate still needs an attended hardware test. This independent project has no affiliation with Synergy.
+Cross a mapped screen edge to control the TV, then move back to your desktop. The native TV app handles input settings. Its optional Windows companion puts volume and pointer controls in the notification area.
 
-![SynergyWebOS connection settings on a Linux host](docs/media/native-connection.png)
+<table>
+  <tr>
+    <th width="67%"><a href="native/README.md">SynergyWebOS for LG TVs</a></th>
+    <th width="33%"><a href="desktop/dragon-tray/README.md">Dragon Controls for Windows</a></th>
+  </tr>
+  <tr>
+    <td align="center"><a href="docs/media/native-connection.png"><img src="docs/media/native-connection.png" width="100%" alt="TV Connection panel in dry run with the Dragon via bridge profile selected"></a></td>
+    <td align="center"><a href="docs/media/dragon-controls.png"><img src="docs/media/dragon-controls.png" width="100%" alt="Windows tray with TV audio at 40 percent, laptop entry paused and TV entry allowed"></a></td>
+  </tr>
+  <tr>
+    <td valign="top">Choose a profile, try a dry run and review input events before enabling real input.</td>
+    <td valign="top">Listen to TV audio, adjust its level and block entry to one screen at a time.</td>
+  </tr>
+</table>
 
-*The Linux host rendered this screen with SDL2 and GLES2 before the 0.4.1 input changes. See the [TV test record](native/docs/TV-EXECUTION.md) for hardware evidence.*
+*The TV app ran on a Linux host. The Windows flyout shows sample routes and playback. [How we captured these screens](docs/media/README.md).*
+
+**Direct Dragon on an LG C3.** With the [experimental receiver](native/dragon-peer/README.md), the tester moved onto the TV through the leftmost 2% of the PC’s top edge and the top 2% of its left edge, then returned through the TV’s bottom or right edge. Dragon 4.1.0 supplied the routes. The TV app pictured above still uses a bridge for its Dragon profile.
 
 ## Choose a connection
 
@@ -54,5 +68,7 @@ pwsh ./scripts/check-docs-links.ps1 -IncludeUntracked
 ```
 
 Follow [Testing](TESTING.md) for component checks. For a live candidate, record the app, private runtime and PC versions, verify input in both directions, and test independent Stop with a disposable field. Keep visible results separate from connection logs. Read the [Dragon test plan](docs/dragon-test-candidate.md) for the exact sequence.
+
+SynergyWebOS is an independent project with no affiliation with Synergy or LG.
 
 [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md) · [Release notes](docs/release-notes-0.4.1.md) · [MIT license](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)

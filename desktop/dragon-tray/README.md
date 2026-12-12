@@ -1,6 +1,26 @@
 # Dragon Controls for Windows
 
-This independent .NET 8 Windows companion provides a taskbar flyout for TV audio and local pointer crossings. It does not modify the vendor binaries, sign in, pair computers, approve certificates, join a Dragon profile, replace the webOS client or enable compatibility mode.
+Listen to an LG TV through your PC and choose where your pointer can leave the desktop. Click the two-screen icon in the Windows notification area to open the panel.
+
+<table>
+  <tr>
+    <td width="42%" align="center"><a href="../../docs/media/dragon-controls.png"><img src="../../docs/media/dragon-controls.png" width="376" alt="Dragon Controls with TV audio at 40 percent, laptop entry paused and LG C3 entry allowed"></a></td>
+    <td valign="top">
+      <p><strong>LG TV audio</strong> · Start or stop playback on the Windows default output. Drag the slider to change the PC listening level.</p>
+      <p><strong>Pointer crossings</strong> · Leave the TV available while you pause entry to the laptop. Each switch affects only the mapped exits to that destination.</p>
+      <p><strong>Lock to this PC</strong> · Temporarily block all mapped exits. Audio keeps playing.</p>
+      <p><strong>Volume mixer</strong> and <strong>Open Dragon</strong> take you to the corresponding Windows audio and Dragon controls.</p>
+    </td>
+  </tr>
+</table>
+
+*The [Windows test render](../../docs/media/README.md) uses sample routes, a generic laptop label and simulated playback.*
+
+## How it connects
+
+Dragon Controls is a separate .NET 8 app. It reads the primary PC’s existing Dragon layout and applies local pointer guards. Pair devices and arrange screens in Dragon. The [TV input receiver](../../native/dragon-peer/README.md) works independently of the tray, as does the [compatibility bridge](../input-bridge/README.md).
+
+**Before the first launch**, [build the app](#build-and-verify) and [configure the local paths](#local-configuration). Playback requires an existing trusted SSH connection and a supported LG playback mixer. The app never enrolls a device or approves a certificate.
 
 ## Run
 

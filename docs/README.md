@@ -1,14 +1,18 @@
 # Documentation
 
-The maintained implementation is the native C++ 0.4.1 candidate. Its physical
-pairing/controller/media acceptance remains separate from the dated accepted
-0.4.0 pointer build. There is no dock or launcher page.
+## Apps
 
-- [Project README, badges and native screenshots](../README.md)
+- [App gallery](../README.md) · TV and Windows interfaces side by side
+- [SynergyWebOS for LG TVs](../native/README.md) · Connection, Input, Handoff and Diagnostics
+- [Dragon Controls for Windows](../desktop/dragon-tray/README.md) · Pointer crossings and TV playback
+- [Experimental Dragon receiver](../native/dragon-peer/README.md) · Direct membership and TV input without a PC bridge
+- [Desktop input bridge](../desktop/input-bridge/README.md) · Compatibility and focused XInput support for the packaged client
+
+## Build, test and operate
+
 - [Native build instructions and original target procedure](../native/docs/BUILD.md)
 - [0.4.1 focused input, verification and acceptance](../native/docs/INPUT-0.4.1.md)
 - [0.4.1 release notes](release-notes-0.4.1.md)
-- [Windows input companion](../desktop/input-bridge/README.md)
 - [Input bridge protocol](../native/docs/INPUT-BRIDGE-PROTOCOL.md)
 - [Dated TV execution and accepted 0.4.0 pointer baseline](../native/docs/TV-EXECUTION.md)
 - [Executed verification and unverified boundaries](../native/docs/VERIFICATION.md)

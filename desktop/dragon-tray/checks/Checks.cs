@@ -76,8 +76,11 @@ internal static class Checks
             using var ctrl=new Controller(s);
             using var flyout=new Flyout(ctrl);
             flyout.Apply(new("Dragon controls","This PC  ·  Dragon running",new(true,true,"Live · 48 kHz stereo"),
-                new(false,true,"Block all mapped edges"),new(false,false,"No Dragon route"),
-                new(false,false,"Legacy only · Dragon needed"),"Windows default output",40,""));
+                new(false,true,"Block all mapped edges"),new(false,true,"Pointer entry paused"),
+                new(true,true,"Pointer entry allowed"),"Windows default output",40,""));
+            // Keep the local laptop label out of the public example.
+            var laptop=flyout.Controls.OfType<CheckBox>().Single(row=>row.AccessibleDescription=="Pointer entry paused");
+            laptop.Text=laptop.AccessibleName="Laptop";
             using var pixels=new Bitmap(flyout.Width,flyout.Height);
             flyout.DrawToBitmap(pixels,new Rectangle(Point.Empty,pixels.Size));
             // Hidden parents don't send WM_PRINT to their child HWNDs.
