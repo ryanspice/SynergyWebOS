@@ -1,5 +1,5 @@
 name: Bug report
-description: Report a defect in the TV app, dock, client or tooling
+description: Report a defect in the native TV app, Windows tools or Dragon integration
 labels: [bug]
 body:
   - type: markdown
@@ -14,7 +14,7 @@ body:
     attributes:
       label: Version / commit
       description: App version (`appinfo.json`) or commit SHA.
-      placeholder: e.g. 0.1.8 or 1a2b3c4
+      placeholder: e.g. 0.4.1 plus commit SHA
     validations:
       required: true
   - type: dropdown
@@ -22,9 +22,12 @@ body:
     attributes:
       label: Component
       options:
-        - TV app (UI)
-        - TV client (client.py / tvctl)
-        - Dock / app switcher
+        - Native TV interface or localization
+        - TV daemon, CLI or LS2 control
+        - Windows input bridge or XInput
+        - Windows tray or audio
+        - Experimental Dragon enrollment
+        - Legacy migration
         - Handoff / Synergy config tooling
         - Home-key handling
         - Build / packaging
@@ -34,17 +37,13 @@ body:
   - type: input
     id: tv
     attributes:
-      label: TV model and webOS version
+      label: TV model and webOS version (if applicable)
       placeholder: e.g. LG OLED C-series, webOS 6.4
-    validations:
-      required: true
   - type: input
     id: pc
     attributes:
-      label: PC OS + Synergy version
-      placeholder: e.g. Windows 11 24H2, Synergy 3.x
-    validations:
-      required: true
+      label: PC OS and running Synergy version (if applicable)
+      placeholder: e.g. Windows 11, Dragon 4.1.0
   - type: textarea
     id: steps
     attributes:
@@ -64,13 +63,14 @@ body:
     id: actual
     attributes:
       label: Actual behaviour
+      description: For sharing issues, separate profile membership, online status, Pause or Resume, and the input you actually saw.
     validations:
       required: true
   - type: textarea
     id: logs
     attributes:
       label: Redacted logs / screenshots
-      description: Remove host IPs, machine names, usernames and license data.
+      description: Omit addresses, machine names, codes, certificates, personal data and license information.
       render: text
   - type: dropdown
     id: safety

@@ -1,16 +1,27 @@
-# Native continuation — do not restart the implementation
+# Integration handoff
 
-## Current testing branch
+## December 2026 review
 
-Start with the [Dragon candidate test plan](../docs/dragon-test-candidate.md).
-The post-tag mainline, default-off repeat compatibility and LS2 ownership work
-are source for testing; neither the tagged IPK nor a host result verifies this
-combination on a TV. The earlier repository move and source review recovered
-first-party changes and retained private research and rollback evidence. They
-did not establish live Dragon interoperability, authorize provisioning, or make
-the raw research suitable for redistribution. Keep the secondary laptop out of
-the first trial. Private runtime versioning and full package-envelope modes must
-be checked before any install, including a test install.
+Use the [candidate plan](../docs/dragon-test-candidate.md) and [current scope](../README.md).
+The December 8 bridge trial belongs to `bb47dfb`. The profile selector, pin
+policy, UI work, Windows tray and experimental peer have separate evidence.
+The [Go peer and C++ receiver](../native/dragon-peer/README.md) stay outside
+the shipping app. The December 12 LG trial verified enrollment, authenticated
+reconnect and physical pointer crossing through both corner portals. Keep TV
+typing, held-input release, independent UI Stop and recovery open. Desktop
+typing and an online management connection cannot close those gates.
+The [tray](../desktop/dragon-tray/README.md) uses separate local audio and
+crossing controls. Preserve existing paired devices during unrelated testing.
+
+Before any live test verify the running versions, service owners, enrollment,
+input transport and independent return path. Record screen effects separately.
+Recheck the actual installed state. Historical installation and rollback notes
+are insufficient for an upgrade. Do not infer authority from older tasks.
+
+## Historical records
+
+The following notes reflect earlier checkouts and hardware sessions. For
+current build, TLS and test instructions use the links above and [TESTING](../TESTING.md).
 
 ## Dated 0.4.1 candidate and 0.4.0 hardware records
 
@@ -42,15 +53,10 @@ and SkiFree. This is implemented under `native/`; 0.3.4 source is retained as mi
 This is the **historical first-build task**, not a current instruction to redo
 the initial 0.4.0 work or to exclude implemented optional mTLS/absolute input.
 
-Build the native candidate with the **existing verified SkiFree/Spice Home ARM32
-SDK**, not a new speculative toolchain. Locate actual SDK/runtime paths locally;
-none were inferred here. Build a fresh stage, inspect dependencies/symbol ABI,
-and only then create an IPK. Do not call the supplied Linux binaries TV output.
-
-Use the user's established `B:\Dev\webos\...` workspace only after inspecting
-its real current tree. Do not replace a dirty repository or rename it merely to
-match this handoff. Import/review `native/` and the docs deliberately. No automatic
-AI Wiki/Svelte Lab ingestion, Git commit/push, install or publication is implied.
+Use a verified webOS ARM32 SDK and locate its runtime paths locally.
+Build a fresh stage and inspect the target dependencies and symbol ABI
+before creating an IPK. Keep host binaries out of the TV package.
+Preserve existing workspace changes during integration.
 
 The first hardware blocker to resolve is not rendering: it is whether the
 application-manager-launched native UI can reach the root-owned Unix control

@@ -1,6 +1,6 @@
 # Dragon test candidate: what to test, in what order
 
-This branch is for testing, not a release or install recommendation. The last native source tag is `v0.4.1`; its draft assets do not contain the changes on this branch. The last hardware-accepted result is narrower: the [0.4.0 pointer trial](../native/docs/TV-EXECUTION.md) on the LG. Native app identity remains `dev.canopy.synergywebos`. The Windows companion is independently versioned; no release number or tag is assigned by this checklist.
+This document describes a development candidate. The native source tag `v0.4.1` predates these changes. The [0.4.0 pointer trial](../native/docs/TV-EXECUTION.md) covers a different installed build from the standalone receiver below. Native app identity remains `dev.canopy.synergywebos`. The Windows companion is independently versioned.
 
 ## Before involving a device
 
@@ -20,14 +20,28 @@ The development build from `35f55f0` passed 38 strict host tests and 37 with ASa
 
 The settings trial preserved the generated Synergy 3 layout and a field-by-field re-entry worksheet without changing the installed profiles. Before writing anything, identify the current primary and client in their supported UIs, preserve a supported rollback, and reconcile device names, directed edge ranges, hotkeys, delay and input preferences. For an authenticated trial, use the [companion's upstream TLS mode](../desktop/input-bridge/README.md#authenticated-dragon-upstream) with a separately enrolled client certificate and a verified Dragon server certificate fingerprint. Confirm the enrollment in Dragon before testing live input.
 
-## Deferred manual sessions
+## Evidence since the initial preflight
+
+On December 12, a standalone ARM32 [development receiver](../native/dragon-peer/README.md) joined a Dragon 4.1.0 profile on an LG C3. A fresh process authenticated with the saved identity. The receiver verified the input certificate against the active profile and negotiated the direct Core connection. It sent a 1920 × 1080 logical input surface. Layout tile sizes are editor coordinates and must never be used as the input resolution.
+
+The initial direct session counted two entries, two exits and 1,811 motion messages. The tester then confirmed both entry paths using the first 2% of the primary's top and left edges, with return from the TV's bottom and right edges. The profile's portals were configured separately. Verify all directional links after editing an edge since a portal can displace an existing automatic route. The receiver does not write portal or layout settings.
+
+A targeted stop of the standalone receiver reaped its peer and released the two virtual devices. Physical TV typing, release with a key held, independent Stop from the packaged UI, unattended reconnect and rollback remain open. A separate Windows secondary passed pointer crossing and a short typing check. That result applies only to the Windows pair.
+
+The [December 8 trial](https://github.com/ryanspice/SynergyWebOS/pull/23#issuecomment-7538550816) exercised the authenticated bridge at `bb47dfb` in compatibility mode. The TV backend counted 5,208 events and resumed after desktop Pause. That receipt covers neither the later profile/UI work nor a Dragon-native TV peer. Closing a window and pausing the desktop leave independent TV Stop untested.
+
+For an enrolled Windows secondary, verify the active profile, primary and actual sharing state. A successful address lookup or online count alone is insufficient. Check which installed version owns the input session, not just a transient connection or a management socket. Compare codes privately on both devices. Defer unrelated requests until the current identity is unambiguous.
+
+For the [development peer](../native/dragon-peer/README.md), separate discovery, attended enrollment and authenticated follow-up from TV input. In a disposable field check that releasing Shift, reconnecting after `Aa7`, and typing `b` produces exactly `Aa7b`. Then use the documented independent device-side Stop and confirm that `c` cannot reach that same focused field. Verify daemon inactivity if the selected Stop promises shutdown. Confirm a held input releases on focus loss and Stop. Keep test text synthetic. Retain rollback for both app and private runtime.
+
+## Manual sessions for each new candidate
 
 | Session | Pass condition | Stop or defer if… |
 |---|---|---|
 | Isolated Dragon compatibility-mode dry run, first on the PC | Identify the exact Core build, input endpoint and screen registration before interpreting a response. Establish the supported handshake/security mode; record only version, lengths, error class and lifecycle outcome. Test with `deskflow_126_repeat_compat` **off** first. | The listener belongs to another product, TLS/enrollment is required but unsupported, the mode is unclear, or the isolated session would disturb the working setup. No plaintext fallback after failed authentication. |
 | Held key / focus with the synthetic or verified compatible peer | Classic repeats work unchanged. Only if an otherwise compatible peer actually emits the bounded Deskflow repeat, follow the [opt-in and downgrade contract](../native/docs/DESKFLOW-126-COMPATIBILITY.md). Check key up, leave, reconnect and Stop; no stuck key, background input, or repeated work after Stop. | A different message shape, language synchronization, or proprietary TLS would be needed. The flag is a repeat parser, not Dragon discovery, version negotiation, or certificate enrollment. |
 | This PC + LG, owner-attended | With rollback and an independent Stop available, start in dry-run mode. Verify normal app launch/jail and bounded control, then separately authorize real input. Check pointer range/leave/re-entry in an actual app, keyboard/modifiers, side buttons, media actions and physical XInput controls; check neutral state on focus loss, unplug, disconnect and Stop. Verify input actually ceased at the endpoint. | The paired identity or ports are ambiguous, UI Stop fails, state remains pressed, or the owner cannot immediately recover. Disable real input; do not continue by bypassing the controller checks. |
-| Secondary laptop, **deferred** | Only if the two-device result cannot answer a topology question or the owner asks for a three-screen handoff: verify focus PC → TV → laptop and reverse, including release to the previous owner. | Adding the laptop would require an unapproved install, service restart, layout/account change, or new credentials. It is not a prerequisite for the host tests. |
+| Secondary laptop and three-screen handoff | Only if the two-device result cannot answer a topology question or the owner asks for a three-screen handoff: verify focus PC → TV → laptop and reverse, including release to the previous owner. | Adding the laptop would require an unapproved install, service restart, layout/account change, or new credentials. It is not a prerequisite for the host tests. |
 
 The opt-in authenticated [XInput bridge](../native/docs/INPUT-BRIDGE-PROTOCOL.md) is separate from Dragon's classic input and management endpoints. Forwarding a gamepad does not prove that PC applications stopped consuming it. Do not install a suppression driver or treat PC-side exclusivity as implemented.
 

@@ -1,19 +1,22 @@
-# Repository CI for synergy-tv.
+# Repository CI for SynergyWebOS.
 #
 # Jobs:
 #   1. repo-guards  — always runs; no dependency install. Repository hygiene
 #                     (no secrets/backups/proprietary files) and docs links.
 #   2. detect-build — reports whether a build entry point exists yet.
 #   3. build-test   — legacy web 0.3.4 build/package + suite on Windows. It is
-#                     migration source, not the native 0.4.0 artifact.
+#                     migration source, not the native app.
 #   4. native       — native C++20 Release + CTest and ASan/UBSan on Linux.
 #   5. bridge       — desktop input bridge build, CTest, synthetic mTLS
 #                     loopback checks and the bounded sustained fairness
 #                     regression against the production proxy.
 #   6. bridge-windows — MSVC x64 bridge compile + CTest (Windows capture target).
 #
+#   7. dragon-peer — Synthetic enrollment and direct C++ input fixtures.
+#   8. dragon-tray — .NET Windows checks with an offscreen panel.
+#
 # Live TV/PC checks are NOT part of CI. They require a rooted TV and the live
-# Synergy server and are recorded as maintainer acceptance (docs/testing.md).
+# Synergy server and are recorded as maintainer acceptance (TESTING.md).
 #
 # All workstream folders are committed, so documentation links are mandatory;
 # CI runs the same build and full test runner used by the maintainer.
@@ -271,3 +274,46 @@ jobs:
           ctest --test-dir desktop/input-bridge/build/windows -C Release --output-on-failure
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Get-Item desktop/input-bridge/build/windows/Release/synergy-input-bridge.exe | Select-Object FullName,Length
+
+  dragon-peer:
+    name: Dragon peer and direct input (synthetic)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: native/dragon-peer/go.mod
+          cache: false
+      - name: Install host input dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends g++ cmake ninja-build libssl-dev libjson-c-dev
+      - name: Check the peer
+        working-directory: native/dragon-peer
+        run: go vet ./...
+      - name: Build and test both development targets without a live endpoint
+        run: |
+          build="$RUNNER_TEMP/dragon-peer"
+          cmake -S native -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DSYNERGY_BUILD_UI=OFF -DSYNERGY_DRAGON_PEER=ON -DSYNERGY_STRICT=ON
+          cmake --build "$build" --parallel 4 --target dragon-peer synergy-dragon-input synergy-dragon-input-tests
+          ctest --test-dir "$build" -R '^native-dragon-(peer|input)$' --no-tests=error --output-on-failure
+
+  dragon-tray:
+    name: Windows tray (synthetic checks)
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '8.0.x'
+      - name: Build and check the offscreen flyout
+        shell: pwsh
+        run: |
+          $artifacts = Join-Path $env:RUNNER_TEMP 'tray-checks'
+          dotnet build desktop/dragon-tray/checks/Checks.csproj -c Release --artifacts-path $artifacts
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$artifacts/bin/Checks/release/Checks.exe" "$artifacts/panel.png"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

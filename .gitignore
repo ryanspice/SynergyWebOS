@@ -1,4 +1,4 @@
-# synergy-tv — ignore rules
+# SynergyWebOS — ignore rules
 #
 # Policy: the repository must never contain secrets, license keys, backups,
 # proprietary Synergy bundles or build junk. These rules are a safety net, not
@@ -204,6 +204,14 @@ native/bin/
 
 # Desktop input-bridge development build output.
 desktop/input-bridge/build/
+
+# Local operator settings, .NET intermediates and standalone Go tools.
+/desktop/dragon-tray/**/settings.json
+/desktop/dragon-tray/**/bin/
+/desktop/dragon-tray/**/obj/
+/native/dragon-peer/dragon-peer
+/native/dragon-peer/synergy-dragon-peer
+/native/dragon-peer/*.test
 
 # Native app assets are authored inputs, not private captures.
 !native/icon.png

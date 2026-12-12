@@ -1,5 +1,5 @@
 #!/bin/sh
-# synergy-tv pre-commit guard (optional).
+# SynergyWebOS pre-commit guard (optional).
 #
 # Enable once per clone:
 #     git config core.hooksPath .githooks
@@ -12,15 +12,14 @@
 
 if command -v pwsh >/dev/null 2>&1; then
     PS=pwsh
-elif command -v powershell >/dev/null 2>&1; then
-    PS=powershell
 else
-    echo "pre-commit: PowerShell not found; skipping repo guard." >&2
-    exit 0
+    echo "pre-commit: PowerShell 7 (pwsh) is required for this hook." >&2
+    exit 1
 fi
 
 if [ ! -f scripts/check-repo-guards.ps1 ]; then
-    exit 0
+    echo "pre-commit: repository guard is missing." >&2
+    exit 1
 fi
 
 "$PS" -NoProfile -NonInteractive -File scripts/check-repo-guards.ps1 -Staged

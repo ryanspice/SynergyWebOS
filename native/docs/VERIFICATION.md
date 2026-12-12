@@ -1,5 +1,9 @@
 # Verification — native baseline and 0.4.1 candidate
 
+For direct Dragon enrollment, reconnect and the December 12 LG pointer trial,
+see the [standalone receiver record](../../docs/dragon-test-candidate.md#evidence-since-the-initial-preflight).
+The two experimental executables are excluded from the app package.
+
 For the current candidate's build, loopback and capability results, read
 [0.4.1 verification](INPUT-0.4.1.md). The dated sections below preserve the
 scope and limits of their original runs; they are not current missing-feature

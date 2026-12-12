@@ -17,9 +17,19 @@ Windows input companion. Relevant threats include:
   is a separate opt-in action, not an automatic consequence of app installation.
 - Network input: direct classic Synergy 1.4 is plaintext and needs explicit
   consent on a trusted private network. The optional companion verifies peers
-  over mutual TLS on the TV-to-companion leg before opening its loopback classic
-  upstream. It does not implement proprietary Synergy TLS or downgrade to
-  plaintext after failed authentication.
+  over mutual TLS on the TV-to-companion leg. The default classic upstream
+  is loopback. An explicit numeric LAN upstream requires authenticated TLS
+  with a separately enrolled client identity and a verified server pin.
+  Failed verification ends the session. See [bridge trust](desktop/input-bridge/README.md#authenticated-dragon-upstream).
+- The [development peer](native/dragon-peer/README.md) has separate identity
+  and approval rules. Never approve a mismatched or ambiguous prompt.
+  Device and input keys remain on the TV in separate private files. An
+  authenticated management session alone does not authorize input. Check
+  the active profile, certificate pins and exact receiver binaries. Use a
+  protected working directory and retain a local way to stop the receiver.
+  The [Windows receiver](desktop/dragon-tray/README.md) uses an independently
+  authorized SSH route. Keep its operator settings and trust files private.
+  Local pointer blocking is not an access-control boundary.
 - Pairing/key exposure: keep checked private pairing material out of source,
   packages, reports and project archives; rotation/revocation and physical
   pairing acceptance remain explicit operator responsibilities.
