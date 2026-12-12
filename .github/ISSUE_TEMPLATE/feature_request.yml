@@ -1,5 +1,5 @@
 name: Feature request
-description: Suggest an improvement for the TV app, dock, client or tooling
+description: Suggest an improvement for the native TV app, Windows tools or Dragon integration
 labels: [enhancement]
 body:
   - type: textarea
@@ -21,9 +21,12 @@ body:
     attributes:
       label: Component
       options:
-        - TV app (UI)
-        - TV client (client.py / tvctl)
-        - Dock / app switcher
+        - Native TV interface or localization
+        - TV daemon, CLI or LS2 control
+        - Windows input bridge or XInput
+        - Windows tray or audio
+        - Experimental Dragon enrollment
+        - Legacy migration
         - Handoff / Synergy config tooling
         - Home-key handling
         - Build / packaging

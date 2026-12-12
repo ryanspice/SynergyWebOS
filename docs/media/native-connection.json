@@ -1,6 +1,6 @@
 {
   "view":"link",
-  "focus":"tab-link",
+  "focus":"product",
   "editing":"",
   "draft":{
     "server":"",
@@ -12,8 +12,15 @@
     "allow_plaintext":false,
     "cursor_keepalive":false,
     "home_target":"system",
+    "locale":"en",
     "home_delay_ms":0.0,
-    "idle_timeout_ms":15000.0
+    "idle_timeout_ms":15000.0,
+    "input_bridge":true,
+    "product":"dragon",
+    "bridge_ca_file":"",
+    "bridge_cert_file":"",
+    "bridge_key_file":"",
+    "bridge_server_name":""
   },
   "last_key":""
 }

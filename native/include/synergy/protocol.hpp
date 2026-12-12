@@ -69,6 +69,8 @@ public:
     ~Session(){release();}
     Session(const Session&)=delete;
     Session& operator=(const Session&)=delete;
+    // Called only by the isolated peer after mutual TLS and an active profile check.
+    void accept_dragon_greeting(const Bytes&);
     bool handle(const Bytes&,int64_t now,int64_t processing_now=-1);
     // With deferral, handle() queues a DKRP batch; pump() delivers at most
     // `limit` repeats so the caller can check Stop/timers between chunks.

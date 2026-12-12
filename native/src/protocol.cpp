@@ -473,6 +473,16 @@ namespace synergy {
         if(!active_)repeat_.remaining=0;
         return sent;
     }
+    void Session::accept_dragon_greeting(const Bytes& p){
+        if(hello_||p.size()!=11||!std::equal(p.begin(),p.begin()+7,"Synergy")||
+           u16(p,7)!=1||u16(p,9)!=8||config_.name.empty()||config_.name.size()>63)
+            throw std::runtime_error("Unsupported Dragon Core greeting");
+        Bytes reply=p;
+        put32(reply,static_cast<uint32_t>(config_.name.size()));
+        reply.insert(reply.end(),config_.name.begin(),config_.name.end());
+        send_(reply);
+        hello_=true;
+    }
     bool Session::handle(const Bytes& p,int64_t now,int64_t processing_now){
         if(processing_now<0)processing_now=now;
         while(pending())pump(now,repeat_.remaining);
@@ -629,7 +639,17 @@ namespace synergy {
             return true;
         }
         if(cmd=="DKDN"||cmd=="DKUP"||cmd=="DKRP"){
-            length(p,cmd=="DKRP"?12:10);
+            bool extended_repeat=false;
+            if(cmd=="DKRP"&&config_.deskflow_126_repeat_compat&&p.size()>=16){
+                // Deskflow 1.26 keyRepeat: four uint16 fields then a big-endian
+                // uint32 language byte count and exactly that many bytes.
+                // 32 is a provisional project safety bound, NOT a protocol limit.
+                // Language bytes are ignored metadata: no copy, decode or log.
+                const uint32_t language_bytes=u32(p,12);
+                if(language_bytes<=32&&p.size()==16u+static_cast<size_t>(language_bytes))extended_repeat=true;
+                else throw std::runtime_error("Malformed DKRP frame");
+            }
+            if(!extended_repeat)length(p,cmd=="DKRP"?12:10);
             if(active_){
                 if(cmd=="DKRP"){
                     // The wire's uint16 count bounds delivery; a zero batch does nothing.

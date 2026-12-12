@@ -71,6 +71,11 @@ requires TV acceptance; candidate draft preparation is described above.
 
 ## Rollback
 
+- If the optional `deskflow_126_repeat_compat` setting was enabled, follow the
+  maintained [Deskflow 1.26 compatibility rollout and rollback
+  contract](../native/docs/DESKFLOW-126-COMPATIBILITY.md). Disable and verify
+  omission of the field with the new daemon before stopping it and downgrading
+  any daemon or UI component. Downgrading with the field enabled is unsupported.
 - For a 0.4.1 trial, retain and restore the accepted 0.4.0 IPK **and** its
   protected daemon/runtime configuration together. An app downgrade alone
   does not downgrade the separately provisioned daemon. Keep pairing material

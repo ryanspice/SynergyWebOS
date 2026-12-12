@@ -28,6 +28,8 @@
     it works through Windows PowerShell 5.1 and 7:
       -AllowMissing 'app,tools,scripts'
     Defaults to empty for a complete repository.
+.PARAMETER IncludeUntracked
+    Include non-ignored untracked Markdown files in the current checkout.
 .PARAMETER GitWorkTree
     Optional git checkout to list Markdown files from. Paths are read from that
     commit (default HEAD), so publishing a staged subset can be checked from
@@ -42,6 +44,7 @@ param(
     # at all. A comma string is reliable through `pwsh -File` and in 5.1.
     [string]$Path = (Split-Path -Parent $PSScriptRoot),
     [string]$GitWorkTree = '',
+    [switch]$IncludeUntracked,
     [string]$AllowMissing = ''
 )
 
@@ -60,6 +63,7 @@ try {
     $files = @()
     $gitRoot = if ($GitWorkTree) { (Resolve-Path -LiteralPath $GitWorkTree).Path } else { $root }
     $gitList = @()
+    if ($GitWorkTree -and $IncludeUntracked) { throw 'Choose working files or a Git revision' }
     & git -C $gitRoot @('rev-parse', '--git-dir') 2>$null | Out-Null
     if ($LASTEXITCODE -eq 0) {
         if ($GitWorkTree) {
@@ -68,7 +72,10 @@ try {
                     Where-Object { $_ -like '*.md' })
         }
         else {
-            $gitList = @(& git @('ls-files', '*.md') 2>$null)
+            $selection = @('ls-files', '--cached')
+            if ($IncludeUntracked) { $selection += @('--others', '--exclude-standard') }
+            $gitList = @(& git @selection -- '*.md' 2>$null)
+            if ($LASTEXITCODE -ne 0) { throw 'Cannot enumerate Markdown paths' }
         }
     }
     if ($gitList) {

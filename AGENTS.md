@@ -1,34 +1,32 @@
-# Native 0.4.0 candidate entry point
+# Working on SynergyWebOS
 
-The owner explicitly requested the C++ homescreen/SkiFree foundation. Work on
-`native/` for this rebuild. Read its docs/VERIFICATION.md and .thoughts/HANDOFF.md
-first. Do not run the legacy root packaging path and label it a native build.
-Preserve the existing app ID, retained migration source, real toolchain gates, and dirty local
-work. No deployment/publication/root changes have been performed or pre-approved.
+Start with the [project overview](README.md), [current handoff](.thoughts/HANDOFF.md),
+[0.4.1 input scope](native/docs/INPUT-0.4.1.md) and [verification record](native/docs/VERIFICATION.md).
+Check the branch, worktree, dirty files and applicable evidence before changing anything.
+Keep unrelated changes intact. A shared checkout can contain unpublished work from several people.
 
-The dock is removed. Do not restore its package, UI, catalog writing or generic
-launcher RPCs. The gear-menu request is a bounded read-only spike under
-`spikes/gear-settings/`, not authority to patch the TV. README screenshot/badge
-claims must match the recorded host-only evidence.
+## Choose the component
 
----
+| Work | Read first |
+| --- | --- |
+| Native TV input, C++20 UI, daemon and CLI | [Build](native/docs/BUILD.md), [security](native/docs/SECURITY.md), [LS2](native/ls2/README.md) |
+| PC input bridge and XInput | [Companion](desktop/input-bridge/README.md), [wire protocol](native/docs/INPUT-BRIDGE-PROTOCOL.md) |
+| Development-only Dragon enrollment | [Peer](native/dragon-peer/README.md), [candidate gates](docs/dragon-test-candidate.md) |
+| Windows tray, edge controls and playback | [Dragon Controls](desktop/dragon-tray/README.md) |
+| Build, packaging and verification | [Testing](TESTING.md), [release gates](docs/native-release.md), [native build](native/docs/BUILD.md) |
+| TV or PC operations and pairing | [Operations](OPERATIONS.md), [TV record](native/docs/TV-EXECUTION.md), [security policy](SECURITY.md) |
+| Brand, identity or scope | [App identity](native/appinfo.json), [notices](native/NOTICE.md), [decisions](docs/decisions.md), [intent](INTENT.md) |
+| Retained web app and migration only | [App](app/README.md), [integration](app/INTEGRATION.md), [packaging](scripts/build/README.md), [old tests](docs/testing.md) |
 
-# SynergyWebOS agent entry point
+## Preserve work and authority
 
-Working contract: one accountable owner per task; scoped approvals (stage/commit/push/credentials/publication need separate scope); discovery grants no authority; smallest-sufficient checks; preserve first failures; preserve unrelated dirty/untracked work.
+- Follow [policy](POLICY.md). Keep one integration owner, inspect local diffs, and agree on disjoint paths. Use the smallest checks that cover the change. Retain first failures and hash the exact inputs for hardware claims.
+- Keep the app ID and retained migration source. The removed dock, catalogue writes and generic launcher RPCs remain out of scope. [Gear settings](spikes/gear-settings/README.md) is read-only research.
+- Put local intake, outputs, checks, demos and recovery under the owning project's ignored `.ai/{inbox,outbox,evidence,demos,archive}/`. Keep credentials and live settings in their tool-managed locations. Exclude private research, installer payloads, pairing material, personal information and backups from source and packages.
+- Staging, commits, remote writes, signing, publication, credential operations and live changes each require applicable authority. Never restart the live input service or replace the installed TV app without maintainer approval. Old receipts and discovery grant no authority.
 
-Storage: project-local `.ai/` is the default work-product location (inbox/outbox/evidence/demos/examples/archive). No drive-level Temp/Downloads or other projects' folders. Native harness configuration and credentials stay tool-managed.
+## Match claims to evidence
 
-Find the relevant detail before acting:
+A native webOS executable can still speak the classic protocol. The packaged Dragon profile requires the bridge. The opt-in Go peer and C++ receiver use direct Dragon enrollment and input. Both stay out of the app install. Never substitute a compatibility session for a Dragon-native TV result.
 
-| Task | Read first |
-|---|---|
-| Build/package | `docs/building.md`, `scripts/build/README.md` |
-| Tests/verification | `TESTING.md`, `docs/testing.md` |
-| Repo hygiene/policy | `POLICY.md`, `docs/repo-policy.md` |
-| Operations/live apply | `OPERATIONS.md`, `docs/handoff.md` |
-| App/client changes | `app/README.md`, `app/INTEGRATION.md`, `app/BRAND.md` |
-| Brand/identity | `app/BRAND.md` |
-| Decisions/exceptions | `docs/decisions.md` |
-
-Detailed constraints live in the referenced files. Source code and current evidence win over old scans and proposed plans. No secrets, backups, proprietary bundles or personal data in the repo. Do not restart the live Synergy core/service or redeploy the live client without maintainer approval.
+Report host tests, package audits, network enrollment, active input and physical acceptance separately. The dated 0.4.0 pointer observation does not prove later builds or controllers. Keep README artwork labelled by origin. Pause, closing a window and blocking a crossing do not verify independent TV Stop. A live release needs an owner-attended test and a rehearsed restore of the app and private runtime.

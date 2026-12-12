@@ -1,19 +1,22 @@
-# Repository CI for synergy-tv.
+# Repository CI for SynergyWebOS.
 #
 # Jobs:
 #   1. repo-guards  — always runs; no dependency install. Repository hygiene
 #                     (no secrets/backups/proprietary files) and docs links.
 #   2. detect-build — reports whether a build entry point exists yet.
 #   3. build-test   — legacy web 0.3.4 build/package + suite on Windows. It is
-#                     migration source, not the native 0.4.0 artifact.
+#                     migration source, not the native app.
 #   4. native       — native C++20 Release + CTest and ASan/UBSan on Linux.
 #   5. bridge       — desktop input bridge build, CTest, synthetic mTLS
 #                     loopback checks and the bounded sustained fairness
 #                     regression against the production proxy.
 #   6. bridge-windows — MSVC x64 bridge compile + CTest (Windows capture target).
 #
+#   7. dragon-peer — Synthetic enrollment and direct C++ input fixtures.
+#   8. dragon-tray — .NET Windows checks with an offscreen panel.
+#
 # Live TV/PC checks are NOT part of CI. They require a rooted TV and the live
-# Synergy server and are recorded as maintainer acceptance (docs/testing.md).
+# Synergy server and are recorded as maintainer acceptance (TESTING.md).
 #
 # All workstream folders are committed, so documentation links are mandatory;
 # CI runs the same build and full test runner used by the maintainer.
@@ -127,10 +130,27 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             build-essential cmake ninja-build python3 \
             libsdl2-dev libfreetype6-dev libjson-c-dev libpng-dev \
-            libssl-dev openssl xvfb xauth libgles2-mesa-dev
+            libssl-dev openssl xvfb xauth libgles2-mesa-dev libglib2.0-dev pkg-config
+
+      - name: Verify pinned public LS2 fixture headers
+        run: |
+          headers="$RUNNER_TEMP/ls2-test-headers"
+          mkdir -p "$headers/luna-service2" "$headers/pbnjson/c"
+          while read -r digest header; do
+            case "$header" in
+              luna-service2/*) upstream=webosose/luna-service2/5bc38aa348b35f5799f1bf9ed7c6cb513bc5f702 ;;
+              pbnjson/c/*) upstream=webosose/libpbnjson/eb518b7a0c4706c9191de069992ae49812fc4fbc ;;
+              *) exit 1 ;;
+            esac
+            curl --fail --silent --show-error --location --max-time 30 \
+              "https://raw.githubusercontent.com/$upstream/include/public/$header" -o "$headers/$header"
+          done < native/tests/ls2-headers.sha256
+          (cd "$headers" && sha256sum -c "$GITHUB_WORKSPACE/native/tests/ls2-headers.sha256")
 
       - name: Configure Release
-        run: cmake -S native -B native/build/ci -G Ninja -DCMAKE_BUILD_TYPE=Release -DSYNERGY_STRICT=ON
+        run: >-
+          cmake -S native -B native/build/ci -G Ninja -DCMAKE_BUILD_TYPE=Release -DSYNERGY_STRICT=ON
+          -DSYNERGY_ENABLE_LS2_TESTS=ON -DSYNERGY_LS2_TEST_INCLUDE_DIR="$RUNNER_TEMP/ls2-test-headers"
 
       - name: Build Release
         run: cmake --build native/build/ci --parallel 4
@@ -154,7 +174,10 @@ jobs:
           python3 desktop/input-bridge/tests/native_proxy_e2e.py desktop/input-bridge/build/ci/synergy-input-bridge native/build/ci/synergy-daemon native/build/ci/synergy-tvctl
 
       - name: Configure ASan/UBSan
-        run: cmake -S native -B native/build/asan -G Ninja -DCMAKE_BUILD_TYPE=Debug -DSYNERGY_STRICT=ON -DSYNERGY_SANITIZE=ON -DSYNERGY_BUILD_UI=OFF
+        run: >-
+          cmake -S native -B native/build/asan -G Ninja -DCMAKE_BUILD_TYPE=Debug -DSYNERGY_STRICT=ON
+          -DSYNERGY_SANITIZE=ON -DSYNERGY_BUILD_UI=OFF -DSYNERGY_ENABLE_LS2_TESTS=ON
+          -DSYNERGY_LS2_TEST_INCLUDE_DIR="$RUNNER_TEMP/ls2-test-headers"
 
       - name: Build ASan/UBSan
         run: cmake --build native/build/asan --parallel 4
@@ -251,3 +274,46 @@ jobs:
           ctest --test-dir desktop/input-bridge/build/windows -C Release --output-on-failure
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Get-Item desktop/input-bridge/build/windows/Release/synergy-input-bridge.exe | Select-Object FullName,Length
+
+  dragon-peer:
+    name: Dragon peer and direct input (synthetic)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: native/dragon-peer/go.mod
+          cache: false
+      - name: Install host input dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends g++ cmake ninja-build libssl-dev libjson-c-dev
+      - name: Check the peer
+        working-directory: native/dragon-peer
+        run: go vet ./...
+      - name: Build and test both development targets without a live endpoint
+        run: |
+          build="$RUNNER_TEMP/dragon-peer"
+          cmake -S native -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DSYNERGY_BUILD_UI=OFF -DSYNERGY_DRAGON_PEER=ON -DSYNERGY_STRICT=ON
+          cmake --build "$build" --parallel 4 --target dragon-peer synergy-dragon-input synergy-dragon-input-tests
+          ctest --test-dir "$build" -R '^native-dragon-(peer|input)$' --no-tests=error --output-on-failure
+
+  dragon-tray:
+    name: Windows tray (synthetic checks)
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '8.0.x'
+      - name: Build and check the offscreen flyout
+        shell: pwsh
+        run: |
+          $artifacts = Join-Path $env:RUNNER_TEMP 'tray-checks'
+          dotnet build desktop/dragon-tray/checks/Checks.csproj -c Release --artifacts-path $artifacts
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$artifacts/bin/Checks/release/Checks.exe" "$artifacts/panel.png"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

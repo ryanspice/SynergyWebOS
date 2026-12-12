@@ -17,7 +17,8 @@
 - Record governing authorization, action, verification and any partial failure in the scoped receipt location. Do not overwrite later work during recovery.
 
 ## Repository hygiene
-- No secrets, license keys, tokens, `.bak` files, backups, proprietary Synergy bundles or personal data in the repo. Enforced by `scripts/check-repo-guards.ps1`.
+- No secrets, license keys, tokens, `.bak` files, backups, proprietary Synergy bundles or personal data in staged/tracked/published source. Enforced for its documented scope by `scripts/check-repo-guards.ps1`, not by ignore rules alone.
+- Protected project-local recovery material may remain in ignored `.ai/archive/` with provenance and retention/authorization records. This is not permission to copy credentials/session stores, publish raw research or discard originals; the confidentiality and lifecycle rules above still apply.
 - Keep changes small and stage explicit paths; do not use `git add -A`.
 - No remote/push/credentials use without explicit authorization.
 

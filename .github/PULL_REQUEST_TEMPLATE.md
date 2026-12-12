@@ -4,8 +4,11 @@
 
 ## Component
 
-- [ ] TV app (`app/`)
-- [ ] Dock (`dock/`)
+- [ ] Native TV app, daemon or LS2 (native/)
+- [ ] Desktop input bridge (desktop/input-bridge/)
+- [ ] Windows controls (desktop/dragon-tray/)
+- [ ] Development peer (native/dragon-peer/)
+- [ ] Retained web app (app/)
 - [ ] Synergy tooling (`tools/synergy/`)
 - [ ] Home-key scripts (`scripts/home/`)
 - [ ] Build / tests (`scripts/build/`, `tests/`)
@@ -29,6 +32,6 @@
 
 ## Live TV/PC acceptance required by maintainer
 
-<!-- Steps the maintainer must run on the real TV/PC, or "none". -->
+<!-- Separate synthetic checks, peer enrollment, real input, independent Stop and recovery. State what remains untested. -->
 
 ## Risks / limitations

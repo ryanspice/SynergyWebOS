@@ -23,8 +23,12 @@ namespace synergy {
                 if(n>=0)close(n);
             }
             Fd(const Fd&)=delete;
+            Fd& operator=(const Fd&)=delete;
         }
         ;
+        bool retryable_socket_error(int error){
+            return error==EAGAIN||error==EWOULDBLOCK||error==EINTR;
+        }
         void wait_socket(int fd,short events,int64_t deadline,const std::atomic<bool>& run,int wake,const std::function<void()>& heartbeat={}){
             while(run.load()){
                 if(heartbeat)heartbeat();
@@ -42,14 +46,13 @@ namespace synergy {
             }
             throw std::runtime_error("Stopped");
         }
-        void send_frame(int fd,const Bytes& payload,const std::atomic<bool>& run,int wake){
-            auto b=frame(payload);
+        void send_bytes(int fd,std::span<const uint8_t> b,const std::atomic<bool>& run,int wake){
             size_t at=0;
             auto deadline=monotonic_ms()+3000;
             while(at<b.size()){
                 wait_socket(fd,POLLOUT,deadline,run,wake);
                 auto n=send(fd,b.data()+at,b.size()-at,MSG_NOSIGNAL);
-                if(n<0&&(errno==EAGAIN||errno==EWOULDBLOCK||errno==EINTR))continue;
+                if(n<0&&retryable_socket_error(errno))continue;
                 if(n<=0)throw std::runtime_error("Socket send failed");
                 at+=static_cast<size_t>(n);
             }
@@ -236,9 +239,31 @@ namespace synergy {
         ,config.width,config.height);
         platform_.cancel();
         auto gen=platform_.generation();
+        auto write_bytes=[&](std::span<const uint8_t> data){
+            if(tls)tls->send(data);
+            else send_bytes(socket_fd.n,data,running_,wake_);
+        };
+        // Combine only replies to motion already in the receive queue. Each
+        // position still reaches Input, and the peer gets one frame per move.
+        // Never wait for another packet or delay a button, key or keepalive.
+        const Bytes ack=frame(Bytes{'C','N','O','P'});
+        Bytes replies;
+        constexpr size_t MaxMotionReplies=32;
+        replies.reserve(MaxMotionReplies*ack.size());
+        bool motion=false;
+        auto flush_motion=[&]{
+            if(replies.empty())return;
+            write_bytes(replies);
+            replies.clear();
+        };
         Session protocol(config,*input,[&](const Bytes& p){
-            if(tls){auto data=frame(p);tls->send(data);}
-            else send_frame(socket_fd.n,p,running_,wake_);}
+            if(motion&&p.size()==4&&std::equal(p.begin(),p.end(),"CNOP")){
+                replies.insert(replies.end(),ack.begin(),ack.end());
+                if(replies.size()>=MaxMotionReplies*ack.size())flush_motion();
+            }else{
+                flush_motion();
+                write_bytes(frame(p));
+            }}
         ,[&](Action a){
             platform_.action(a,config.dry_run,gen);}
         ,[&]{
@@ -286,7 +311,7 @@ namespace synergy {
             if(!running()||p[1].revents)break;
             if(buffered||(n>0&&(p[0].revents&read_event))){
                 auto count=tls?tls->receive(buffer):recv(socket_fd.n,buffer.data(),buffer.size(),0);
-                if(count<0&&(errno==EINTR||errno==EAGAIN||errno==EWOULDBLOCK))count=-1;
+                if(count<0&&retryable_socket_error(errno))count=-1;
                 else if(count<=0)throw std::runtime_error("Desktop disconnected");
                 if(count>0){
                     now=monotonic_ms();
@@ -311,7 +336,12 @@ namespace synergy {
                     // Keep the packet charged until handle() and its reply finish.
                     const auto bytes=packet.payload.capacity();
                     bool before=protocol.active();
+                    motion=packet.payload.size()==8 &&
+                        (std::equal(packet.payload.begin(),packet.payload.begin()+4,"DMMV") ||
+                         std::equal(packet.payload.begin(),packet.payload.begin()+4,"DMRM"));
+                    if(!motion)flush_motion();
                     if(!protocol.handle(packet.payload,packet.received,monotonic_ms()))return;
+                    motion=false;
                     backlog_bytes-=bytes;
                     if(protocol.pending())repeat_received=packet.received;
                     if(before&&!protocol.active()){
@@ -320,6 +350,7 @@ namespace synergy {
                     state(protocol.active()?"active":protocol.ready()?"connected":"handshaking");
                 }
             }
+            if(running())flush_motion();
             // Packet timestamps drive ordered hold state. Never expire a hold
             // ahead of an already-received release or unfinished wire frame.
             if(running()&&!protocol.pending()&&backlog.empty()&&!decoder.partial())protocol.tick(monotonic_ms());

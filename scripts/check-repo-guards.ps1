@@ -8,7 +8,7 @@
     locally before committing. It checks file NAMES and small TEXT contents of:
 
       - staged files when -Staged is given (pre-commit use), otherwise
-      - files tracked by the current commit (CI / post-commit use).
+      - tracked working files (default) and optionally non-ignored untracked files.
 
     Forbidden names/classes: secrets, env files, private keys, certificates,
     device credentials, Synergy/Symless bundles, backup/working copies, build
@@ -17,7 +17,7 @@
     Content scan (text files only, first 256 KiB per file) looks for:
       - private key blocks
       - common token formats (GitHub, AWS, Slack, Google API keys)
-      - Synergy 3 license/activation markers and machine identifiers
+      Review screenshots, machine identifiers and licence values manually.
 
     Exit code 0 = clean, 1 = violations found. No files are modified.
     This script is a safety net, not a guarantee.
@@ -25,12 +25,16 @@
 .PARAMETER Staged
     Inspect the staged index (git diff --cached --name-only) instead of HEAD.
 
+.PARAMETER IncludeUntracked
+    Include non-ignored untracked paths when reviewing the working tree.
+
 .PARAMETER MaxBytes
     Maximum bytes of each text file to read for the content scan.
 #>
-[CmdletBinding()]
+[CmdletBinding(DefaultParameterSetName='Working')]
 param(
-    [switch]$Staged,
+    [Parameter(ParameterSetName='Index')][switch]$Staged,
+    [Parameter(ParameterSetName='Working')][switch]$IncludeUntracked,
     [int]$MaxBytes = 262144
 )
 
@@ -38,8 +42,10 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
 function Test-InGitWorkTree {
-    $gitDir = & git @('rev-parse', '--git-dir') 2>$null
-    return ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($gitDir))
+    if (-not (Get-Command git -ErrorAction SilentlyContinue)) { return $false }
+    $prefix = & git @('rev-parse', '--show-prefix') 2>$null
+    # A source export inside another repository must not scan its parent index.
+    return ($LASTEXITCODE -eq 0 -and [string]::IsNullOrEmpty($prefix))
 }
 
 function Get-RepoFileList {
@@ -49,13 +55,17 @@ function Get-RepoFileList {
         $out = & git @('diff', '--cached', '--name-only', '--diff-filter=ACMR') 2>$null
     }
     else {
-        $out = & git @('ls-files', '--cached') 2>$null
+        $selection = @('ls-files', '--cached')
+        if ($IncludeUntracked) { $selection += @('--others', '--exclude-standard') }
+        $out = & git @selection 2>$null
     }
+    if ($LASTEXITCODE -ne 0) { throw "Cannot enumerate Git paths" }
     return @($out | Where-Object { $_ -and $_.Trim() -ne '' } | ForEach-Object { $_.Trim() })
 }
 
 function Get-WorkTreeFileList {
-    $roots = @('app', 'native', 'tools', 'scripts', 'tests', 'config', 'docs', '.github',
+    $roots = @('app', 'native', 'desktop', 'spikes', '.thoughts', 'tools', 'scripts', 'tests', 'config', 'docs', '.github',
+        'AGENTS.md', 'OPERATIONS.md', 'INTENT.md', 'POLICY.md', 'TESTING.md', 'CHANGELOG.md',
         'README.md', 'LICENSE', 'CONTRIBUTING.md', 'SECURITY.md', 'THIRD_PARTY_NOTICES.md',
         '.gitignore', '.gitattributes', '.editorconfig', '.githooks')
     $skipDirs = @('node_modules', 'dist', 'coverage', '.svelte-kit', '.vite', 'captures', 'secrets')
@@ -98,6 +108,9 @@ function Get-FileBlob {
 }
 
 $nameRules = @(
+    @{ Pattern = '(?i)^desktop/dragon-tray/(?:.*/)?(?:settings\.json$|(?:bin|obj)/)'; Reason = 'tray settings or .NET outputs' },
+    @{ Pattern = '(?i)^native/dragon-peer/(?:(?:synergy-)?dragon-peer(?:\.exe)?|[^/]+\.test)$'; Reason = 'Go build output' },
+    @{ Pattern = '(?i)\.(?:msi|exe)$'; Reason = 'installer or executable' },
     @{ Pattern = '(?i)(^|/)(\.env|\.env\..*)$'; Reason = 'environment/secret file' },
     @{ Pattern = '(?i)\.(pem|key|p12|pfx|jks|keystore|ppk)$'; Reason = 'private key or certificate store' },
     @{ Pattern = '(?i)(^|/)id_(rsa|dsa|ecdsa|ed25519)(\.pub)?$'; Reason = 'SSH key material' },
@@ -132,41 +145,48 @@ $contentRules = @(
 $binaryExtensions = @('.png', '.jpg', '.jpeg', '.gif', '.webp', '.ico', '.ipk', '.zip', '.wgt', '.woff', '.woff2', '.ttf', '.otf', '.mp4', '.webm')
 
 $violations = [System.Collections.Generic.List[string]]::new()
-if (Test-InGitWorkTree) {
-    $files = Get-RepoFileList -StagedIndex:$Staged
-    $mode = if ($Staged) { 'staged index' } else { 'tracked files' }
-}
-else {
-    # No git metadata (e.g. a plain source export): scan the work tree instead.
-    $files = Get-WorkTreeFileList
-    $mode = 'work tree (no git)'
-}
-$checked = 0
+Push-Location -LiteralPath (Split-Path -Parent $PSScriptRoot)
+try {
+    if (Test-InGitWorkTree) {
+        $files = Get-RepoFileList -StagedIndex:$Staged
+        $mode = if ($Staged) { 'staged index' } elseif ($IncludeUntracked) { 'tracked and non-ignored untracked files' } else { 'tracked files' }
+    }
+    else {
+        # No git metadata (e.g. a plain source export): scan the work tree instead.
+        if ($Staged) { throw 'The staged check requires the repository index.' }
+        $files = Get-WorkTreeFileList
+        $mode = 'work tree (no git)'
+    }
+    $checked = 0
 
-foreach ($file in $files) {
-    # Project licence, notice and README badge files are not licence keys.
-    $isLegalDoc = $file -match '(?i)(^|/)(licen[cs]e|copying|notice)(\.(md|txt))?$' -or
-        $file -match '(?i)^docs/media/badges/[^/]+\.svg$'
-    foreach ($rule in $nameRules) {
-        if (-not $isLegalDoc -and $file -match $rule.Pattern) { $violations.Add("NAME  $file  -> $($rule.Reason)") ; break }
+    foreach ($file in $files) {
+        # Project licence, notice and README badge files are not licence keys.
+        $isLegalDoc = $file -match '(?i)(^|/)(licen[cs]e|copying|notice)(\.(md|txt))?$' -or
+            $file -match '(?i)^docs/media/badges/[^/]+\.svg$'
+        foreach ($rule in $nameRules) {
+            if (-not $isLegalDoc -and $file -match $rule.Pattern) { $violations.Add("NAME  $file  -> $($rule.Reason)") ; break }
+        }
+
+        $ext = [System.IO.Path]::GetExtension($file).ToLowerInvariant()
+        if ($binaryExtensions -contains $ext) { continue }
+
+        $bytes = Get-FileBlob -Path $file -StagedIndex:$Staged
+        if ($null -eq $bytes -or $bytes.Length -eq 0) { continue }
+        $slice = if ($bytes.Length -gt $MaxBytes) { $bytes[0..($MaxBytes - 1)] } else { $bytes }
+        # Skip obvious binary content (NUL byte in the first KiB).
+        if ($slice[0..([Math]::Min(1023, $slice.Length - 1))] -contains 0) { continue }
+        $text = [System.Text.Encoding]::UTF8.GetString($slice)
+        $checked++
+        foreach ($rule in $contentRules) {
+            if ($text -match $rule.Pattern) { $violations.Add("CONTENT  $file  -> $($rule.Reason)") }
+        }
     }
 
-    $ext = [System.IO.Path]::GetExtension($file).ToLowerInvariant()
-    if ($binaryExtensions -contains $ext) { continue }
-
-    $bytes = Get-FileBlob -Path $file -StagedIndex:$Staged
-    if ($null -eq $bytes -or $bytes.Length -eq 0) { continue }
-    $slice = if ($bytes.Length -gt $MaxBytes) { $bytes[0..($MaxBytes - 1)] } else { $bytes }
-    # Skip obvious binary content (NUL byte in the first KiB).
-    if ($slice[0..([Math]::Min(1023, $slice.Length - 1))] -contains 0) { continue }
-    $text = [System.Text.Encoding]::UTF8.GetString($slice)
-    $checked++
-    foreach ($rule in $contentRules) {
-        if ($text -match $rule.Pattern) { $violations.Add("CONTENT  $file  -> $($rule.Reason)") }
-    }
+    $count = $violations.Count
 }
-
-$count = $violations.Count
+finally {
+    Pop-Location
+}
 Write-Host "repo-guards: $mode; scanned $(@($files).Count) path(s), $checked text file(s); $count violation(s)."
 if ($count -gt 0) {
     $violations | ForEach-Object { Write-Host "  $_" }

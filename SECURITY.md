@@ -4,42 +4,67 @@
 
 This repository contains a native TV app (`native/`), a retained 0.3.4 web app
 (`app/`, migration source only) and configuration tooling for a **rooted LG
-webOS TV** talking to a **Synergy 3** server on a trusted LAN. Relevant threats
-include:
+webOS TV** talking to a trusted classic Synergy server, optionally through the
+Windows input companion. Relevant threats include:
 
 - Leaked device credentials: the TV is reached over adb/SSH to a rooted device,
   and the PC holds per-device access material (for example webOS CLI keys
   under `%USERPROFILE%\.webos\` and any SSH key used for the device), all of
   which must stay out of the repo.
-- Persisted root execution: the client runs as root to create uinput devices
-  and writes an autostart entry under `/var/lib/webosbrew/`.
-- Unencrypted network input: the classic Synergy protocol used by the TV
-  client is not encrypted; anyone on the LAN who can reach the server could
-  inject input.
+- Privileged input: real TV input requires a separately provisioned private
+  root daemon and, on the tested firmware, a narrow LS2 control helper. The
+  normally launched management UI does not elevate/provision them. Boot input
+  is a separate opt-in action, not an automatic consequence of app installation.
+- Network input: direct classic Synergy 1.4 is plaintext and needs explicit
+  consent on a trusted private network. The optional companion verifies peers
+  over mutual TLS on the TV-to-companion leg. The default classic upstream
+  is loopback. An explicit numeric LAN upstream requires authenticated TLS
+  with a separately enrolled client identity and a verified server pin.
+  Failed verification ends the session. See [bridge trust](desktop/input-bridge/README.md#authenticated-dragon-upstream).
+- The [development peer](native/dragon-peer/README.md) has separate identity
+  and approval rules. Never approve a mismatched or ambiguous prompt.
+  Device and input keys remain on the TV in separate private files. An
+  authenticated management session alone does not authorize input. Check
+  the active profile, certificate pins and exact receiver binaries. Use a
+  protected working directory and retain a local way to stop the receiver.
+  The [Windows receiver](desktop/dragon-tray/README.md) uses an independently
+  authorized SSH route. Keep its operator settings and trust files private.
+  Local pointer blocking is not an access-control boundary.
+- Pairing/key exposure: keep checked private pairing material out of source,
+  packages, reports and project archives; rotation/revocation and physical
+  pairing acceptance remain explicit operator responsibilities.
 - Handoff/input hijack: a misconfigured or broad handoff edge makes the TV
   take pointer control unexpectedly.
 - Secrets in the repository or build artifacts.
 
-Read [`docs/security-model.md`](docs/security-model.md) for the full model and
-the recommended deployments.
+Read [native security boundaries](native/docs/SECURITY.md),
+[LS2 control integration](native/ls2/README.md) and the
+[companion guide](desktop/input-bridge/README.md) for current limits.
+`docs/security-model.md` describes retained legacy work, not the native default.
 
 ## Supported versions
 
-There is no released version yet. Once releases begin, only the latest release
-line receives security fixes; older tags are unsupported.
+The native TV candidate is 0.4.1; the Windows companion is independently
+versioned at 0.4.2. A source tag, draft or host
+check does not establish stable release or physical acceptance; consult the
+[dated release notes](docs/release-notes-0.4.1.md). The support policy is the
+latest published native release line; older tags are unsupported unless an
+explicit exception is documented.
 
 ## Reporting a vulnerability
 
 **Do not open a public issue for a security problem.**
 
-Use GitHub's private vulnerability reporting on the repository
-(**Security → Advisories → Report a vulnerability**). If that channel is not
-enabled yet, contact the maintainer through the GitHub profile linked from the
-README and agree on a private channel first.
+Use GitHub's private vulnerability reporting **if available** on the repository
+(**Security → Advisories → Report a vulnerability**). A fallback private contact
+has not been documented here; ask the maintainer to establish a private channel
+before sharing sensitive details. Do not substitute a public issue or claim
+that private reporting is enabled without checking it.
 
 Please include:
 
-- Affected component (app, dock, client scripts, tooling) and version/commit.
+- Affected component (native UI/daemon/helper, companion, retained scripts or
+  tooling) and exact version/commit/artifact.
 - Steps to reproduce, or a minimal test case.
 - Impact and required attacker position (LAN, local PC, TV root, ...).
 - Any suggested fix.
