@@ -321,6 +321,17 @@ namespace synergy {
     }
     void Session::key_event(uint16_t id,uint16_t mods,uint16_t button,int value,int64_t now){
         int c=linux_key(id,button);
+        if(button){
+            const auto held=pressed_.find(button);
+            if(value==1){
+                if(held!=pressed_.end()&&held->second!=c)key_event(id,mods,button,0,now);
+                if(c)pressed_[button]=c;
+            }
+            else if(held!=pressed_.end()){
+                c=held->second;
+                if(value==0)pressed_.erase(held);
+            }
+        }
         if(!c)return;
         if(is_meta(c)){
             if(value==1){
@@ -463,6 +474,7 @@ namespace synergy {
             std::fprintf(stderr,"synergy: button release failed\n");
         }
         keys_.clear();
+        pressed_.clear();
         buttons_.clear();
         meta_.clear();
         alt_.clear();

@@ -64,7 +64,8 @@ synergy::Bytes consume(int fd){uint32_t n=0;exact(fd,&n,4);n=ntohl(n);if(n>1024)
 synergy::Bytes key(const char* cmd,unsigned id,unsigned count=0){
     auto p=bytes(cmd);put16(p,id);put16(p,0);
     if(std::string_view(cmd)=="DKRP")put16(p,count);
-    put16(p,30);return p;
+    // Each physical key has its own scan code, as on a real keyboard.
+    put16(p,id==0xefe9?56:id==0xefe7?0xe05b:30);return p;
 }
 template<class F>void wait(F predicate,int timeout=10000){
     const auto until=synergy::monotonic_ms()+timeout;
