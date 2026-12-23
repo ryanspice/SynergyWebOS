@@ -1,0 +1,278 @@
+#!/usr/bin/python3 -I
+"""Correct stick drift for Xbox pads paired directly to the TV.
+
+Takes exclusive use of the pad's evdev node and re-emits it as a uinput pad with
+the same identity and capabilities, with dead zones applied. The original nodes,
+including hidraw (which SDL prefers), are closed to apps while this runs, so
+every app falls back to the corrected pad. Stopping it restores everything.
+Rumble is not forwarded.
+
+Settings: four dead-zone percentages (left X, left Y, right X, right Y) in
+CONFIG, re-read while running. Usage: spice-pad-fix run|check
+"""
+import fcntl
+import os
+import select
+import signal
+import stat
+import struct
+import sys
+import time
+
+CONFIG = "/var/lib/spice-pad-fix.cfg"
+DEFAULT = (10, 65, 10, 10)  # the left stick can settle at 58% after a full push
+READY = 20
+EVENT = struct.Struct("@llHHi")
+ABS = struct.Struct("=6i")
+SYN, KEY, AXIS, MSC = 0, 1, 3, 4
+NAME_SUFFIX = " (steady)"
+
+
+def read_ioctl(fd, number, size):
+    data = bytearray(size)
+    fcntl.ioctl(fd, 0x80004500 | number | size << 16, data)
+    return bytes(data)
+
+
+def bits(data):
+    return [i * 8 + b for i, byte in enumerate(data) for b in range(8) if byte >> b & 1]
+
+
+def correct(value, low, high, percent):
+    """Zero the dead zone and rescale the rest so full travel is preserved."""
+    centre, half = (low + high + 1) // 2, (high - low) // 2
+    offset = value - centre
+    zone = half * percent // 100
+    size = min(abs(offset), half)
+    if not zone:
+        return value
+    if size <= zone:
+        return centre
+    scaled = (size - zone) * half // (half - zone)
+    return max(low, min(high, centre + (scaled if offset > 0 else -scaled)))
+
+
+def parse_config(text):
+    parts = text.split()
+    if len(parts) != 4 or not all(p.isdigit() and int(p) <= 95 for p in parts):
+        return None
+    return tuple(int(p) for p in parts)
+
+
+def stick_axes(axes):
+    # Bluetooth Xbox pads report the right stick as Z/RZ and triggers as GAS/BRAKE.
+    right = (2, 5) if 9 in axes and 10 in axes else (3, 4)
+    return [a for a in (0, 1) + right]
+
+
+class Sticks:
+    def __init__(self, axes, zones):
+        self.axes, self.zones = axes, zones
+        self.slot = {code: i for i, code in enumerate(stick_axes(axes)) if code in axes}
+        self.ready = set()
+
+    def fix(self, code, value):
+        if code not in self.slot:
+            return value
+        percent = self.zones[self.slot[code]]
+        if not percent:
+            return value
+        low, high = self.axes[code][1:3]
+        centre, half = (low + high + 1) // 2, (high - low) // 2
+        # A stick already pushed over when the pad appears stays neutral until
+        # it first comes to rest.
+        if abs(value - centre) <= half * max(READY, percent) // 100:
+            self.ready.add(code)
+        return correct(value, low, high, percent) if code in self.ready else centre
+
+
+class Pad:
+    def __init__(self, node, zones):
+        self.node, self.modes, self.buffer, self.out = node, {}, b"", None
+        self.dropped = False
+        self.fd = os.open("/dev/input/" + node, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)
+        try:
+            self.keys = bits(read_ioctl(self.fd, 0x20 + KEY, 96))
+            codes = bits(read_ioctl(self.fd, 0x20 + AXIS, 8))
+            self.axes = {c: ABS.unpack(read_ioctl(self.fd, 0x40 + c, ABS.size)) for c in codes}
+            if 304 not in self.keys or 0 not in self.axes or 1 not in self.axes:
+                raise ValueError("not a gamepad")
+            self.sticks = Sticks(self.axes, zones)
+            fcntl.ioctl(self.fd, 0x40044590, 1)  # EVIOCGRAB
+            self.create()
+            self.hide()
+        except BaseException:
+            self.close()
+            raise
+
+    def create(self):
+        identity = read_ioctl(self.fd, 0x02, 8)
+        name = read_ioctl(self.fd, 0x06, 80).split(b"\0")[0][:79 - len(NAME_SUFFIX)]
+        self.out = os.open("/dev/uinput", os.O_WRONLY | os.O_NONBLOCK | os.O_CLOEXEC)
+        for kind in (KEY, AXIS):
+            fcntl.ioctl(self.out, 0x40045564, kind)
+        for code in self.keys:
+            fcntl.ioctl(self.out, 0x40045565, code)
+        for code, info in self.axes.items():
+            fcntl.ioctl(self.out, 0x40045567, code)
+            info = (self.sticks.fix(code, info[0]),) + info[1:]
+            fcntl.ioctl(self.out, 0x401c5504, struct.pack("=HH6i", code, 0, *info))
+        fcntl.ioctl(self.out, 0x405c5503, identity + struct.pack("=80sI", name + NAME_SUFFIX.encode(), 0))
+        fcntl.ioctl(self.out, 0x5501)
+
+    def hide(self):
+        base = os.path.realpath(f"/sys/class/input/{self.node}/device")
+        paths = ["/dev/input/" + n for n in os.listdir(base) if n.startswith(("event", "js"))]
+        raw = os.path.join(base, "device", "hidraw")
+        if os.path.isdir(raw):
+            paths += ["/dev/" + n for n in os.listdir(raw)]
+        for path in paths:
+            try:
+                info = os.lstat(path)
+                if stat.S_ISCHR(info.st_mode):
+                    # Mode 0 means an earlier run was killed before restoring it.
+                    self.modes[path] = (info.st_ino, stat.S_IMODE(info.st_mode) or 0o660)
+                    os.chmod(path, 0)
+            except OSError:
+                pass
+
+    def write(self, events):
+        os.write(self.out, b"".join(EVENT.pack(0, 0, *e) for e in events))
+
+    def resync(self):
+        held = set(bits(read_ioctl(self.fd, 0x18, 96)))
+        events = [(KEY, c, int(c in held)) for c in self.keys]
+        for code in self.axes:
+            value = ABS.unpack(read_ioctl(self.fd, 0x40 + code, ABS.size))[0]
+            events.append((AXIS, code, self.sticks.fix(code, value)))
+        self.write(events + [(SYN, 0, 0)])
+
+    def pump(self):
+        data = self.buffer + os.read(self.fd, EVENT.size * 64)
+        end = len(data) - len(data) % EVENT.size
+        self.buffer, out = data[end:], []
+        for _, _, kind, code, value in EVENT.iter_unpack(data[:end]):
+            if kind == SYN and code == 3:
+                self.dropped, out = True, []
+            elif self.dropped:
+                if kind == SYN and code == 0:
+                    self.dropped = False
+                    self.resync()
+            elif kind == AXIS:
+                out.append((kind, code, self.sticks.fix(code, value)))
+            elif kind in (SYN, KEY):
+                out.append((kind, code, value))
+        if out:
+            self.write(out)
+
+    def close(self):
+        for path, (inode, mode) in self.modes.items():
+            try:
+                if os.lstat(path).st_ino == inode:
+                    os.chmod(path, mode)
+            except OSError:
+                pass
+        self.modes = {}
+        for fd in (self.out, self.fd):
+            if fd is not None:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+        self.out = self.fd = None
+
+
+def candidates():
+    found = set()
+    for node in os.listdir("/sys/class/input"):
+        if not node.startswith("event"):
+            continue
+        base = os.path.realpath(f"/sys/class/input/{node}/device")
+        # uinput pads (ours, and the ones Synergy makes) are already corrected.
+        if base.startswith("/sys/devices/virtual/input/"):
+            continue
+        try:
+            with open(base + "/id/vendor") as stream:
+                if int(stream.read(), 16) == 0x045e:
+                    found.add(node)
+        except (OSError, ValueError):
+            pass
+    return found
+
+
+def load_zones(current):
+    try:
+        with open(CONFIG) as stream:
+            return parse_config(stream.read(64)) or current
+    except FileNotFoundError:
+        return DEFAULT
+    except (OSError, ValueError):
+        return current
+
+
+def run():
+    def stop(*_):
+        raise SystemExit(0)
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
+    lock = os.open("/tmp/spice-pad-fix.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        print("already running")
+        return 0
+    pads, rejected, zones, scan = {}, set(), DEFAULT, 0.0
+    try:
+        while True:
+            now = time.monotonic()
+            if now >= scan:
+                scan = now + .5
+                zones = load_zones(zones)
+                present = candidates()
+                rejected &= present
+                for node in [n for n in pads if n not in present]:
+                    pads.pop(node).close()
+                for node in present - rejected - pads.keys():
+                    try:
+                        pads[node] = Pad(node, zones)
+                        print("steadying", node, flush=True)
+                    except ValueError:
+                        rejected.add(node)
+                    except OSError as error:
+                        print("waiting for", node, error, flush=True)
+                for pad in pads.values():
+                    pad.sticks.zones = zones
+            by_fd = {p.fd: n for n, p in pads.items()}
+            for fd in select.select(list(by_fd), [], [], max(0, scan - time.monotonic()))[0]:
+                try:
+                    pads[by_fd[fd]].pump()
+                except BlockingIOError:
+                    pass
+                except OSError:
+                    pads.pop(by_fd[fd]).close()
+    finally:
+        for pad in pads.values():
+            pad.close()
+
+
+def check():
+    assert correct(32768 - 18951, 0, 65535, 65) == 32768, "measured drift"
+    assert correct(0, 0, 65535, 65) <= 1 and correct(65535, 0, 65535, 65) == 65535, "full travel"
+    assert correct(100, 0, 65535, 0) == 100, "off is raw"
+    assert parse_config("10 65 10 10\n") == (10, 65, 10, 10)
+    assert parse_config("10 65 10") is None and parse_config("1 2 3 96") is None and parse_config("a b c d") is None
+    axes = {c: (0, 0, 65535, 0, 0, 0) for c in (0, 1, 2, 5, 9, 10)}
+    s = Sticks(axes, DEFAULT)
+    assert s.fix(1, 500) == 32768, "stuck at connection"
+    assert s.fix(1, 32768) == 32768 and s.fix(1, 0) <= 1, "works after rest"
+    assert s.fix(9, 700) == 700, "triggers untouched"
+    print("pad fix checks passed")
+    return 0
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["check"]:
+        sys.exit(check())
+    if sys.argv[1:] != ["run"] or os.geteuid():
+        sys.exit("usage (as root): spice-pad-fix run|check")
+    sys.exit(run())

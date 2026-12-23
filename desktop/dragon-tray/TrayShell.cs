@@ -14,6 +14,7 @@ internal sealed class TrayShell : ApplicationContext
     private readonly NotifyIcon tray;
     private readonly ContextMenuStrip menu = new();
     private NetworkPanel? network;
+    private ControllerPanel? controllers;
     private Icon icon;
     private bool disposed;
 
@@ -29,6 +30,11 @@ internal sealed class TrayShell : ApplicationContext
             if(network==null || network.IsDisposed)network=new NetworkPanel(controller);
             if(!network.Visible) network.Show();
             network.Activate();
+        });
+        menu.Items.Add("Controllers…",null,(_,_)=>{
+            if(controllers==null || controllers.IsDisposed)controllers=new ControllerPanel();
+            if(!controllers.Visible) controllers.Show();
+            controllers.Activate();
         });
         var audio=menu.Items.Add("TV audio",null,(_,_)=>controller.Toggle("audio"));
         var reconnect=menu.Items.Add("Reconnect TV audio", null, (_, _) => controller.ReconnectAudio());
@@ -172,6 +178,7 @@ internal sealed class TrayShell : ApplicationContext
         icon.Dispose();
         menu.Dispose();
         network?.Dispose();
+        controllers?.Dispose();
         panel.Dispose();
     }
 
