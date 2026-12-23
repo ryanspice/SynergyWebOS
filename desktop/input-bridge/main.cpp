@@ -13,6 +13,7 @@
 #include <cstring>
 #include <deque>
 #include <fstream>
+#include <filesystem>
 #include <iostream>
 #include <limits>
 #include <memory>
@@ -33,6 +34,7 @@ using AddressLength=int;
 constexpr Socket InvalidSocket=INVALID_SOCKET;
 #else
 #include <arpa/inet.h>
+#include <netinet/tcp.h>
 #include <fcntl.h>
 #include <poll.h>
 #include <sys/socket.h>
@@ -118,9 +120,9 @@ int poll_sockets(PollFd* fds,int count,int timeout){
     return poll(fds,static_cast<nfds_t>(count),timeout);
 #endif
 }
-void wait_socket(Socket socket,short events,std::int64_t deadline){
+void wait_socket(Socket socket,short events,std::int64_t deadline,const char* timeout){
     while(running){
-        const auto left=deadline-now_ms();if(left<=0)fail(Reason::Transport,"Socket operation deadline");
+        const auto left=deadline-now_ms();if(left<=0)fail(Reason::Transport,timeout);
         PollFd item{socket,events,0};
         int result=poll_sockets(&item,1,static_cast<int>(std::min<std::int64_t>(left,250)));
         if(result<0&&!would_block())fail(Reason::Transport,"Socket poll failed");
@@ -280,7 +282,7 @@ void authenticate(SSL* ssl,const Options& o,Socket socket){
     for(;;){
         ERR_clear_error();int rc=SSL_accept(ssl);if(rc==1)break;
         const int error=SSL_get_error(ssl,rc);
-        wait_socket(socket,tls_retry_event(error,"TV TLS authentication failed"),deadline);
+        wait_socket(socket,tls_retry_event(error,"TV TLS authentication failed"),deadline,"TV TLS handshake deadline");
     }
     X509* cert=SSL_get0_peer_certificate(ssl);
     if(!cert||SSL_get_verify_result(ssl)!=X509_V_OK)
@@ -293,12 +295,15 @@ void authenticate_upstream(SSL* ssl,Socket socket){
         ERR_clear_error();
         const int rc=SSL_connect(ssl);
         if(rc==1)return;
-        wait_socket(socket,tls_retry_event(SSL_get_error(ssl,rc),"Upstream TLS authentication failed"),deadline);
+        wait_socket(socket,tls_retry_event(SSL_get_error(ssl,rc),"Upstream TLS authentication failed"),deadline,"Core TLS handshake deadline");
     }
 }
 
-void observe_frames(Framer& framer,std::span<const std::uint8_t> data){
-    try{framer.consume(data);}
+void observe_frames(Framer& framer,std::span<const std::uint8_t> data,bridge_wire::FrameDeadline* deadline=nullptr){
+    try{
+        const bool completed=framer.consume(data);
+        if(deadline)deadline->received(framer,completed,now_ms());
+    }
     catch(const bridge_wire::FrameError& error){fail(Reason::Frame,error.what());}
 }
 
@@ -343,8 +348,7 @@ void relay(SSL* ssl,Socket tv,Socket core,SSL* upstream,const Options& o){
     Bytes classic_frozen;
     std::int64_t next_sample=0;
     std::int64_t tv_progress=now_ms(),core_progress=now_ms();
-    std::int64_t partial_since=0,client_partial_since=0;
-    std::int64_t last_core_byte=now_ms(),last_tv_byte=now_ms();
+    bridge_wire::FrameDeadline core_frame,tv_frame;
     std::array<std::uint8_t,16384> buffer{},core_buffer{};
     while(running){
         const auto now=now_ms();
@@ -376,22 +380,17 @@ void relay(SSL* ssl,Socket tv,Socket core,SSL* upstream,const Options& o){
         // Transport progress, partial-frame progress and the overall transfer
         // budget are independent policies.  Bytes arriving reset the stall
         // timer even if the frame has not reached a boundary yet.
-        if(!observed.boundary()){
-            if(!partial_since)partial_since=last_core_byte;
-            if(now-last_core_byte>=bridge_wire::FrameStallMs)fail(Reason::Frame,"Partial classic frame stalled");
-            if(now-partial_since>=bridge_wire::FrameTransferDeadlineMs)fail(Reason::Frame,"Classic frame transfer deadline");
-        }else partial_since=0;
-        if(!client_frames.boundary()){
-            if(!client_partial_since)client_partial_since=last_tv_byte;
-            if(now-last_tv_byte>=bridge_wire::FrameStallMs)fail(Reason::Frame,"Partial client frame stalled");
-            if(now-client_partial_since>=bridge_wire::FrameTransferDeadlineMs)fail(Reason::Frame,"Client frame transfer deadline");
-        }else client_partial_since=0;
+        if(core_frame.stalled(now))fail(Reason::Frame,"Partial classic frame stalled");
+        if(core_frame.expired(now))fail(Reason::Frame,"Classic frame transfer deadline");
+        if(tv_frame.stalled(now))fail(Reason::Frame,"Partial client frame stalled");
+        if(tv_frame.expired(now))fail(Reason::Frame,"Client frame transfer deadline");
 
         if(pending==Write::None&&to_tv.empty()&&pads.empty()&&!inflight)tv_progress=now;
         if(to_core.empty())core_progress=now;
         stats.peak_queue=std::max(stats.peak_queue,to_tv.bytes);
-        if(now-tv_progress>=bridge_wire::RelayProgressMs||now-core_progress>=bridge_wire::RelayProgressMs)
-            fail(Reason::Backpressure,"Relay transport progress deadline");
+        const auto budget=bridge_wire::relay_progress_ms(observed.active||delivered.active||inflight.has_value());
+        if(now-tv_progress>=budget)fail(Reason::Backpressure,"TV write stalled");
+        if(now-core_progress>=budget)fail(Reason::Backpressure,"Core write stalled");
 
         // Select the next TLS write.  An in-flight controller write resumes
         // first so it is never replaced mid-transmission.
@@ -485,15 +484,18 @@ void relay(SSL* ssl,Socket tv,Socket core,SSL* upstream,const Options& o){
         const int rc=poll_sockets(fds.data(),2,timeout);
         if(rc<0){if(would_block())continue;fail(Reason::Transport,"Relay poll failed");}
         core_ready=fds[1].revents;
-        for(const auto& fd:fds)if(fd.revents&(POLLERR|POLLHUP|POLLNVAL))fail(Reason::Transport,"Relay peer closed");
+        constexpr short closed=POLLERR|POLLHUP|POLLNVAL;
+        if((fds[0].revents&closed)&&(fds[1].revents&closed))fail(Reason::Transport,"Both relay sockets closed");
+        if(fds[0].revents&closed)fail(Reason::Transport,"TV relay socket closed");
+        if(fds[1].revents&closed)fail(Reason::Transport,"Core relay socket closed");
         if(pending!=Write::None&&(fds[0].revents&write_want))write_ready=true;
 
         if(can_read_tv&&(buffered||(fds[0].revents&read_want))){
             ERR_clear_error();const int count=SSL_read(ssl,buffer.data(),static_cast<int>(buffer.size()));
             if(count>0){
                 const std::span<const std::uint8_t> data(buffer.data(),static_cast<std::size_t>(count));
-                observe_frames(client_frames,data);
-                to_core.push(Bytes(data.begin(),data.end()));read_want=POLLIN;last_tv_byte=now_ms();
+                observe_frames(client_frames,data,&tv_frame);
+                to_core.push(Bytes(data.begin(),data.end()));read_want=POLLIN;
             }else{
                 read_want=tls_retry_event(SSL_get_error(ssl,count),"TV TLS read closed");
             }
@@ -505,7 +507,7 @@ void relay(SSL* ssl,Socket tv,Socket core,SSL* upstream,const Options& o){
             if(count>0){
                 core_read_want=POLLIN;
                 const std::span<const std::uint8_t> data(core_buffer.data(),static_cast<std::size_t>(count));
-                observe_frames(observed,data);to_tv.push(Bytes(data.begin(),data.end()));last_core_byte=now_ms();
+                observe_frames(observed,data,&core_frame);to_tv.push(Bytes(data.begin(),data.end()));
             }else if(upstream){
                 core_read_want=tls_retry_event(SSL_get_error(upstream,count),"Upstream TLS read closed");
             }else if(count==0||!would_block())fail(Reason::Transport,"Upstream closed");
@@ -528,7 +530,15 @@ void bound_send_buffer(Socket tv){
     }
     std::cerr<<"TV send buffer: requested 16384, effective "<<effective<<" bytes (best effort)\n";
 }
+void low_latency(Socket socket){
+    // Short TLS messages (including keepalive replies) must not wait for a
+    // delayed ACK of the previous frame. Keep the existing bounded queues.
+    const int yes=1;
+    if(setsockopt(socket,IPPROTO_TCP,TCP_NODELAY,reinterpret_cast<const char*>(&yes),sizeof(yes))!=0)
+        std::cerr<<"TCP_NODELAY unavailable; retaining default pacing\n";
+}
 void session(SSL_CTX* ctx,SSL_CTX* upstream_ctx,Socket tv,const Options& o){
+    low_latency(tv);
     nonblocking(tv);
     // Bound the TV send buffer so a slow reader applies TCP backpressure
     // instead of the kernel absorbing an unbounded backlog.  This keeps the
@@ -542,7 +552,7 @@ void session(SSL_CTX* ctx,SSL_CTX* upstream_ctx,Socket tv,const Options& o){
     nonblocking(core.value);sockaddr_in address{};address.sin_family=AF_INET;address.sin_port=htons(static_cast<std::uint16_t>(o.upstream_port));
     if(inet_pton(AF_INET,o.upstream_host.c_str(),&address.sin_addr)!=1)fail(Reason::Configuration,"Upstream host must be numeric IPv4");
     if(connect(core.value,reinterpret_cast<const sockaddr*>(&address),static_cast<AddressLength>(sizeof(address)))!=0&&!would_block())fail(Reason::Transport,"Upstream connect failed");
-    wait_socket(core.value,POLLOUT,now_ms()+5000);
+    wait_socket(core.value,POLLOUT,now_ms()+5000,"Core TCP connect deadline");
     int error=0;
 #ifdef _WIN32
     int length=sizeof(error);
@@ -550,6 +560,7 @@ void session(SSL_CTX* ctx,SSL_CTX* upstream_ctx,Socket tv,const Options& o){
     socklen_t length=sizeof(error);
 #endif
     if(getsockopt(core.value,SOL_SOCKET,SO_ERROR,reinterpret_cast<char*>(&error),&length)!=0||error)fail(Reason::Transport,"Upstream unavailable");
+    low_latency(core.value);
     Stream upstream(nullptr,SSL_free);
     if(upstream_ctx){
         upstream=stream(upstream_ctx,core.value);
@@ -557,6 +568,30 @@ void session(SSL_CTX* ctx,SSL_CTX* upstream_ctx,Socket tv,const Options& o){
     }
     relay(ssl.get(),tv,core.value,upstream.get(),o);
 }
+}
+
+// Preserve a bounded, payload-free history even under CREATE_NO_WINDOW.
+// Only BridgeError messages (constant strings) are eligible for persistence.
+void session_end(const std::exception& error,std::int64_t started){
+    report("Session end:",error);
+#ifdef _WIN32
+    const auto* reason=dynamic_cast<const BridgeError*>(&error);
+    if(!reason)return;
+    wchar_t base[MAX_PATH]{};
+    const auto size=GetEnvironmentVariableW(L"LOCALAPPDATA",base,MAX_PATH);
+    if(!size||size>=MAX_PATH)return;
+    const auto dir=std::wstring(base)+L"\\DragonConnect";
+    if(!CreateDirectoryW(dir.c_str(),nullptr)&&GetLastError()!=ERROR_ALREADY_EXISTS)return;
+    const auto path=dir+L"\\bridge-events.log";
+    WIN32_FILE_ATTRIBUTE_DATA info{};
+    const bool reset=GetFileAttributesExW(path.c_str(),GetFileExInfoStandard,&info)&&
+        (info.nFileSizeHigh||info.nFileSizeLow>=65536);
+    std::ofstream log(std::filesystem::path(path),reset?std::ios::trunc:std::ios::app);
+    const auto utc=std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
+    log<<utc<<" duration_ms="<<now_ms()-started<<" ["<<label(reason->reason)<<"] "<<reason->what()<<'\n';
+#else
+    (void)started;
+#endif
 }
 
 int main(int argc,char** argv){
@@ -605,7 +640,8 @@ int main(int argc,char** argv){
             if(rc<0){if(would_block())continue;fail(Reason::Transport,"Listener poll failed");}
             if(!(item.revents&POLLIN))continue;
             OwnedSocket tv(accept(listener.value,nullptr,nullptr));if(tv.value==InvalidSocket)continue;
-            try{session(ctx.get(),upstream_ctx.get(),tv.value,o);}catch(const std::exception& error){report("Session end:",error);}
+            const auto started=now_ms();
+            try{session(ctx.get(),upstream_ctx.get(),tv.value,o);}catch(const std::exception& error){session_end(error,started);}
         }
         return 0;
     }catch(const std::exception& error){report("Bridge error:",error);return 2;}

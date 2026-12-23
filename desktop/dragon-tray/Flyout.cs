@@ -40,11 +40,11 @@ internal sealed record Palette(Color Ground, Color Card, Color Ink, Color Muted,
 internal sealed partial class Flyout : Form
 {
     private const int WidthDip = 376;
-    private const int BaseHeight = 442;
+    private const int BaseHeight = 563;
     private readonly Controller controller;
     private readonly ToolTip hints = new() { InitialDelay = 380, ReshowDelay = 120, AutoPopDelay = 10000 };
-    private readonly SwitchRow audio, screenLock, book, tv;
-    private readonly CommandButton refresh, openAudio, openDragon;
+    private readonly SwitchRow audio, reserve, screenLock, book, tv;
+    private readonly CommandButton refresh, openAudio, reconnectAudio;
     private readonly VolumeControl volume;
     private Snapshot state;
     private Screen? anchor;
@@ -58,7 +58,7 @@ internal sealed partial class Flyout : Form
     {
         this.controller = controller;
         state = controller.State;
-        Text = "Dragon controls";
+        Text = "Dragon Connect";
         FormBorderStyle = FormBorderStyle.None;
         ShowInTaskbar = false;
         StartPosition = FormStartPosition.Manual;
@@ -69,11 +69,12 @@ internal sealed partial class Flyout : Form
         audio = AddSwitch("LG TV audio", "\uE767", "audio");
         volume = new VolumeControl(this, controller.SetVolume);
         Controls.Add(volume);
+        reserve = AddSwitch("Listening mode", "\uE7F6", "reserve");
         screenLock = AddSwitch("Lock to this PC", "\uE72E", "lock");
         book = AddSwitch("Spice Book", "", "book");
         tv = AddSwitch("LG C3", "", "tv");
         openAudio = AddButton("Volume mixer", "\uE9E9", controller.OpenAudio);
-        openDragon = AddButton("Open Dragon", "\uE8A7", controller.OpenDragon);
+        reconnectAudio = AddButton("Reconnect audio", "\uE895", controller.ReconnectAudio);
         refresh = AddButton("Refresh", "\uE72C", controller.Refresh, true);
         ResizeForDpi();
         Apply(state);
@@ -139,7 +140,16 @@ internal sealed partial class Flyout : Form
         var before = state;
         state = value;
         audio.Set(value.Audio, value.AudioDevice);
+        reconnectAudio.Enabled=value.Audio is { On:true, Enabled:true };
+        hints.SetToolTip(reconnectAudio,reconnectAudio.Enabled ?
+            "Reconnect just the TV audio stream" : "Turn on TV audio to reconnect");
+        reserve.Set(value.Reserve ?? new Row(false,false,"Start TV audio to enable"));
         screenLock.Set(value.Lock);
+        if (before.Network!=value.Network || before.History!=value.History || before.Health!=value.Health)
+        {
+            AccessibleDescription=$"{value.Detail}. {value.Network}. {value.Health}";
+            Invalidate(R(12, 234, 352, 63));
+        }
         book.Set(value.Book);
         tv.Set(value.Tv);
         volume.Sync(value.Volume, value.Audio.On && value.Audio.Enabled);
@@ -205,11 +215,12 @@ internal sealed partial class Flyout : Form
         refresh.Bounds = R(324, 15, 36, 36);
         audio.Bounds = R(16, 70, 344, 58);
         volume.Bounds = R(16, 129, 344, 42);
-        screenLock.Bounds = R(16, 210, 344, 58);
-        book.Bounds = R(16, 269, 344, 58);
-        tv.Bounds = R(16, 328, 344, 58);
-        openAudio.Bounds = R(12, 398, 160, 34) with { Y = P(398) + messageHeight };
-        openDragon.Bounds = R(204, 398, 160, 34) with { Y = P(398) + messageHeight };
+        reserve.Bounds = R(16, 172, 344, 58);
+        screenLock.Bounds = R(16, 331, 344, 58);
+        book.Bounds = R(16, 390, 344, 58);
+        tv.Bounds = R(16, 449, 344, 58);
+        openAudio.Bounds = R(12, 519, 160, 34) with { Y = P(519) + messageHeight };
+        reconnectAudio.Bounds = R(204, 519, 160, 34) with { Y = P(519) + messageHeight };
         Place();
         ResumeLayout();
         Invalidate(true);
@@ -221,7 +232,8 @@ internal sealed partial class Flyout : Form
         // Disabled controls pass mouse messages to their parent. Keep the explanation
         // available even when that action is unavailable or its description is clipped.
         string help = e.Y < P(64) ? state.Detail :
-            e.Y >= P(392) && e.Y < P(398) + messageHeight ? state.Message : "";
+            e.Y >= P(234) && e.Y < P(297) ? "Last 40 TV checks. Taller bars mean slower replies. A full amber bar means no reply. Gaps count empty audio buffers." :
+            e.Y >= P(513) && e.Y < P(519) + messageHeight ? state.Message : "";
         if (GetChildAtPoint(e.Location) is SwitchRow { Enabled: false } row)
             help = row.AccessibleDescription ?? "";
         if (hints.GetToolTip(this) != help) hints.SetToolTip(this, help);
@@ -282,16 +294,25 @@ internal sealed partial class Flyout : Form
         g.Restore(saved);
         Label(g, state.Heading, title, c.Ink, R(66, 10, 248, 24));
         Label(g, state.Detail, detail, c.Muted, R(66, 34, 248, 18));
-        foreach (var box in new[] { R(12, 66, 352, 109), R(12, 206, 352, 184) })
+        foreach (var box in new[] { R(12, 66, 352, 168), R(12, 327, 352, 184) })
         {
             Rounded(g, box, P(9), c.Line);
             Rounded(g, Rectangle.Inflate(box, -1, -1), P(9) - 1, c.Card);
         }
-        Label(g, "Pointer crossings", detail, c.Muted, R(20, 178, 300, 25));
+        Label(g, "Pointer crossings", detail, c.Muted, R(20, 299, 300, 25));
         using var separator = new Pen(c.Line);
-        foreach (var y in new[] {268, 327}) g.DrawLine(separator, P(60), P(y), P(343), P(y));
+        foreach (var y in new[] {171, 389, 448}) g.DrawLine(separator, P(60), P(y), P(343), P(y));
+        Label(g, state.Network, body, c.Ink, R(20, 241, 183, 24));
+        Label(g, state.Health, detail, c.Muted, R(20, 266, 332, 22));
+        for (int i=0;i<40;++i)
+        {
+            int index=i+state.History.Length-40;
+            char mark=index<0 ? '?' : state.History[index];
+            int h=mark switch { '!' => 20, '4' => 17, '3' => 13, '2' => 9, '1' => 5, _ => 2 };
+            Rounded(g,R(197+i*4,263-h,3,h),P(1),mark=='!' ? c.Warning : mark=='?' ? c.Line : c.Accent);
+        }
         if (messageHeight > 0)
-            TextRenderer.DrawText(g, state.Message, detail, new Rectangle(P(22), P(400), P(332), messageHeight - P(6)),
+            TextRenderer.DrawText(g, state.Message, detail, new Rectangle(P(22), P(521), P(332), messageHeight - P(6)),
                 c.Warning, TextFormatFlags.NoPrefix | TextFormatFlags.WordBreak | TextFormatFlags.EndEllipsis);
     }
 

@@ -33,7 +33,11 @@ inline constexpr std::uint32_t MaxFrameLength = 4u * 1024u * 1024u;
 // Timing policy (milliseconds).  Transport progress, partial-frame progress
 // and controller freshness are tracked separately: a large but progressing
 // transfer must not be mistaken for a stalled connection or stale input.
-inline constexpr std::int64_t RelayProgressMs = 3000;
+// Do not lengthen the lifetime of a captured input or queued press.
+// Only idle sessions can use the extra two seconds of write recovery.
+inline constexpr std::int64_t relay_progress_ms(bool captured) {
+    return captured ? 3000 : 5000;
+}
 inline constexpr std::int64_t FrameStallMs = 5000;
 inline constexpr std::int64_t FrameTransferDeadlineMs = 60000;
 inline constexpr std::int64_t ControllerSampleIntervalMs = 8;
@@ -58,7 +62,9 @@ struct Framer {
 
     bool boundary() const { return prefix_used == 0; }
 
-    void consume(std::span<const std::uint8_t> data) {
+    // A read may finish several frames and leave a new prefix incomplete.
+    bool consume(std::span<const std::uint8_t> data) {
+        bool completed = false;
         for (auto byte : data) {
             if (prefix_used < 4) {
                 prefix[prefix_used++] = byte;
@@ -85,8 +91,23 @@ struct Framer {
                 active = false;
             }
             prefix_used = 0;
+            completed = true;
         }
+        return completed;
     }
+};
+
+struct FrameDeadline {
+    std::optional<std::int64_t> started;
+    std::int64_t last_byte = 0;
+
+    void received(const Framer& framer, bool completed, std::int64_t now) {
+        last_byte = now;
+        if (framer.boundary()) started.reset();
+        else if (completed || !started) started = now;
+    }
+    bool stalled(std::int64_t now) const { return started && now - last_byte >= FrameStallMs; }
+    bool expired(std::int64_t now) const { return started && now - *started >= FrameTransferDeadlineMs; }
 };
 
 // One ordered writer with explicit byte and chunk budgets.

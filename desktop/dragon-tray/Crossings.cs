@@ -24,6 +24,17 @@ internal readonly record struct Edge(string Side, double Start, double End, stri
         @"^\s*(up|down|left|right)(?:\(([\d.]+),\s*([\d.]+)\))?\s*=\s*([A-Za-z0-9._-]+)(?:\([\d.]+,\s*[\d.]+\))?\s*$",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
+    internal static string Directions(IEnumerable<Edge> routes)
+    {
+        static string Describe(Edge e)
+        {
+            string side=e.Side switch { "up"=>"Top", "down"=>"Bottom", "left"=>"Left", _=>"Right" };
+            if (e.Start==0 && e.End==100) return side+" edge";
+            return $"{side} {e.Start:0.##}–{e.End:0.##}%";
+        }
+        return string.Join("  ·  ",routes.Select(Describe));
+    }
+
     internal static Edge[] Parse(IEnumerable<string> lines, Settings cfg, string primary)
     {
         bool links=false, mine=false;
@@ -50,7 +61,8 @@ internal readonly record struct Edge(string Side, double Start, double End, stri
             if (lo<0 || hi>100 || hi<=lo) throw new InvalidDataException("Invalid link interval");
             string id=g[4].Value;
             var kind=Is(cfg.LegacyNames,id) ? "legacy" : Is(cfg.BookNames,id) ? "book" :
-                     Is(cfg.TvNames,id) ? "tv" : "other";
+                     Is(cfg.TvNames,id) ? "tv" :
+                     id.Equals(cfg.BridgeScreen,StringComparison.OrdinalIgnoreCase) ? "bridge" : "other";
             routes.Add(new Edge(g[1].Value,lo,hi,kind));
         }
         return routes.ToArray();

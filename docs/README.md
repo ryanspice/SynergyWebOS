@@ -4,7 +4,7 @@
 
 - [App gallery](../README.md) · TV and Windows interfaces side by side
 - [SynergyWebOS for LG TVs](../native/README.md) · Connection, Input, Handoff and Diagnostics
-- [Dragon Controls for Windows](../desktop/dragon-tray/README.md) · Pointer crossings and TV playback
+- [Dragon Connect for Windows](../desktop/dragon-tray/README.md) · Pointer crossings and TV playback
 - [Experimental Dragon receiver](../native/dragon-peer/README.md) · Direct membership and TV input without a PC bridge
 - [Desktop input bridge](../desktop/input-bridge/README.md) · Compatibility and focused XInput support for the packaged client
 

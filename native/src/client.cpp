@@ -291,11 +291,16 @@ namespace synergy {
             if(!attempt.ready_at&&protocol.ready())attempt.ready_at=now;
             protocol.expire_gamepads(now);
             if(!protocol.ready()&&now-handshake_started>5000)throw std::runtime_error("Server handshake deadline exceeded");
-            if(now-last_frame>(protocol.ready()?config.idle_timeout_ms:5000))throw std::runtime_error("Server idle/handshake timeout");
+            // Only a fully negotiated, unfocused bridge can wait out a
+            // transient outage. Anchor to the last real Core frame, never
+            // to a pad refresh, poll wakeup or partial packet.
+            const auto grace=config.input_bridge&&protocol.ready()&&!protocol.active()?5000:0;
+            const auto idle_deadline=last_frame+config.idle_timeout_ms+grace;
+            if(protocol.ready()&&now>idle_deadline)throw std::runtime_error("Server idle/handshake timeout");
             if(partial_at&&now-*partial_at>5000)throw std::runtime_error("Incomplete frame deadline exceeded");
             const bool busy=protocol.pending()||!backlog.empty();
             auto deadline=std::min(handshake_started+5001,last_frame+5001);
-            if(protocol.ready())deadline=last_frame+config.idle_timeout_ms+1;
+            if(protocol.ready())deadline=idle_deadline+1;
             if(partial_at)deadline=std::min(deadline,*partial_at+5001);
             deadline=protocol.next_gamepad_deadline(deadline);
             if(!busy&&!decoder.partial())deadline=protocol.next_deadline(deadline);
@@ -315,8 +320,11 @@ namespace synergy {
                 else if(count<=0)throw std::runtime_error("Desktop disconnected");
                 if(count>0){
                     now=monotonic_ms();
+                    size_t controller_frames=0;
                     const auto completed=decoder.consume(std::span<const uint8_t>(buffer.data(),static_cast<size_t>(count)),[&](Bytes&& payload){
                         if(backlog.size()>=MaxBacklog)throw std::runtime_error("Receive frame budget exceeded");
+                        if(config.input_bridge&&payload.size()>=4&&
+                           std::equal(payload.begin(),payload.begin()+4,"DGPD"))++controller_frames;
                         backlog_bytes+=payload.capacity();
                         ingress_peak_=std::max(ingress_peak_.load(),backlog_bytes);
                         backlog.push_back({std::move(payload),now});
@@ -324,7 +332,9 @@ namespace synergy {
                     ingress_peak_=std::max(ingress_peak_.load(),backlog_bytes+decoder.retained_bytes());
                     if(!decoder.partial())partial_at.reset();
                     else if(!partial_at||completed)partial_at=now;
-                    if(completed)last_frame=now;
+                    // Locally generated pad refreshes cannot establish Core
+                    // liveness. Count even discarded classic bodies as activity.
+                    if(completed>controller_frames)last_frame=now;
                 }
             }
             else if(p[0].revents&(POLLERR|POLLHUP|POLLNVAL))throw std::runtime_error("Desktop disconnected");

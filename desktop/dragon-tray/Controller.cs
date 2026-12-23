@@ -8,6 +8,7 @@ internal sealed class Controller : IDisposable
 {
     private readonly Settings settings;
     private readonly Audio audio;
+    private readonly ConnectionHealth? health;
     private readonly CrossingGuard guard = new();
     private readonly System.Windows.Forms.Timer timer = new() { Interval=550 };
     private readonly HashSet<string> paused = [];
@@ -15,15 +16,25 @@ internal sealed class Controller : IDisposable
     private Edge[] links=[];
     private string message="";
     private int volume=40;
+    private PlaybackChoice saved=new(40,false);
+    private PlaybackChoice? pending;
+    private long saveAfter;
+    private string bookRoute="", tvRoute="";
     private long nextLayout, messageUntil, audioBusy;
     private long retryUntil;
     private static readonly Row Missing = new(false,false,"Checking…");
-    internal Snapshot State {get;private set;} = new("Dragon controls","Checking this PC",
+    internal Snapshot State {get;private set;} = new("Dragon Connect","Checking this PC",
         Missing,Missing,Missing,Missing,"",40,"");
     internal event Action? Changed;
-    internal Controller(Settings cfg)
+    internal Controller(Settings cfg, bool monitor=true)
     {
         settings=cfg;
+        if (monitor)
+        {
+            health=new ConnectionHealth();
+            saved=PlaybackChoice.Load();
+            volume=saved.Volume;
+        }
         audio=new Audio(cfg);
         timer.Tick+=(_,_)=>Poll();
         timer.Start();
@@ -67,14 +78,17 @@ internal sealed class Controller : IDisposable
         if (!links.SequenceEqual(current))
         {
             links=current;
-            paused.RemoveWhere(id=>!links.Any(l=>l.Device==id));
+            bookRoute=Edge.Directions(links.Where(l=>l.Device=="book"));
+            tvRoute=Edge.Directions(links.Where(l=>l.Device is "tv" or "bridge"));
+            paused.RemoveWhere(id=>!links.Any(l=>Destination(l)==id));
             if (links.Length==0) locked=false;
         }
         UpdateGuard();
     }
+    private static string Destination(Edge e)=>e.Device=="bridge" ? "tv" : e.Device;
     private void UpdateGuard()
     {
-        try { guard.Apply(links.Where(e=>locked || paused.Contains(e.Device)).ToArray()); }
+        try { guard.Apply(links.Where(e=>locked || paused.Contains(Destination(e))).ToArray()); }
         catch (Win32Exception)
         {
             paused.Clear();
@@ -84,16 +98,22 @@ internal sealed class Controller : IDisposable
     }
     private Row Device(string id)
     {
-        if (!links.Any(e=>e.Device==id))
+        if (!links.Any(e=>Destination(e)==id))
         {
             if (id=="tv" && links.Any(e=>e.Device=="legacy"))
-                return new(false,false,"Legacy only · Dragon needed");
-            return new(false,false,running ? "No Dragon route" : "Waiting for Dragon");
+                return new(false,false,"Legacy route only");
+            return new(false,false,running ? "No mapped edge" : "Waiting for input sharing");
         }
         if (locked) return new(false,false,"Locked to this PC");
-        return paused.Contains(id) ? new(false,true,"Pointer entry paused") :
-                                     new(true,true,"Pointer entry allowed");
+        string route=id=="tv" ? tvRoute : bookRoute;
+        return paused.Contains(id) ? new(false,true,"Paused  ·  "+route) : new(true,true,route);
     }
+    internal bool NetworkOpen {get; set;}
+    internal string TvAddress=>settings.TvAddress;
+    internal string RouterLabel=>health?.Router??"Router unknown";
+    internal string BridgeLabel=>health?.Recovering==true ? "Restoring bridge…" : health?.Bridge switch {
+        true=>"Bridge connected", false=>"Bridge offline", _=>"Checking bridge…"
+    };
     private void Poll()
     {
         long now=Environment.TickCount64;
@@ -105,26 +125,52 @@ internal sealed class Controller : IDisposable
             else if (!status.Exists)
             {
                 retryUntil=0;
-                try { audio.Start(volume); audioBusy=now+1100; }
+                try { audio.Start(volume,(pending ?? saved).Listening); audioBusy=now+1100; }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or Win32Exception)
                 { Notice("Check the local audio receiver."); }
             }
         }
         if (now>=audioBusy && status.Exists && status.Stream is not ("waiting" or "unresponsive")) volume=status.Volume;
-        var text=status.Stream switch {
-            "playing"=>"Live · 48 kHz stereo", "stopped"=>"Off", "connecting"=>"Connecting…",
-            "reopening"=>"Restoring output…", "offline"=>"Offline · retry",
-            "unresponsive"=>"Check audio controls", _=>"Buffering…" };
-        var a=new Row(status.Playing, now>=audioBusy && retryUntil==0 && status.Stream is "playing" or "stopped" or "offline",text);
+        if (health!=null && status.Active && status.Listening is bool mode && now>=audioBusy)
+        {
+            var choice=new PlaybackChoice(status.Volume,mode);
+            if (choice==saved) pending=null;
+            else if (pending!=choice) { pending=choice; saveAfter=now+1200; }
+            else if (now>=saveAfter) SaveChoice();
+        }
+        var a=status.Control(now>=audioBusy && retryUntil==0);
         var l=new Row(locked,running && links.Length>0,locked ? "Pointer stays on this PC" :
             links.Length>0 ? "Block all mapped edges" : "No mapped edges");
-        var next = new Snapshot("Dragon controls",running ? "This PC  ·  Dragon running" : "Dragon core is offline",
-            a,l,Device("book"),Device("tv"),"Windows default output",volume,now<messageUntil ? message : "");
+        health?.Poll(settings.TvAddress,status.Active || NetworkOpen,now);
+        string link=!running ? "Input sharing offline" : health?.Recovering==true ?
+            "Input sharing on  ·  Restoring TV bridge…" : health?.Bridge switch {
+            true => "Input sharing on  ·  TV bridge connected",
+            false => "Input sharing on  ·  TV bridge offline",
+            _ => "Input sharing on  ·  Checking TV bridge"
+        };
+        bool listen=status.Listening==true;
+        var reserve=new Row(listen,status.Active && status.Listening.HasValue && now>=audioBusy,
+            listen ? "Adaptive reserve · 4–6 s" : "Use 4–6 s for audio only");
+        string network=status.Active || NetworkOpen ? health?.Summary ?? "Checking TV…" : "TV audio off";
+        string stats=status.Active ? $"{status.Depth} ms queued  ·  {status.Gaps} {(status.Gaps==1 ? "gap" : "gaps")}  ·  {status.Retries} {(status.Retries==1 ? "retry" : "retries")}" :
+            "Connection checks start with audio";
+        var next = new Snapshot("Dragon Connect",link,
+            a,l,Device("book"),Device("tv"),"Windows default output",volume,now<messageUntil ? message : "",
+            reserve,network,health?.History ?? "",stats);
         if (next!=State) { State=next; Changed?.Invoke(); }
     }
     internal void Refresh() { nextLayout=0; Poll(); }
     internal void Toggle(string id)
     {
+        if (id=="reserve")
+        {
+            if (State.Reserve is not { Enabled:true } reserve) return;
+            try { audio.SetListening(!reserve.On); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or
+                WaitHandleCannotBeOpenedException or InvalidOperationException)
+            { Notice("Listening mode is unavailable."); }
+            return;
+        }
         if (id=="audio") { HandleAudio(); return; }
         Refresh();
         if (id=="lock" && State.Lock.Enabled) locked=!locked;
@@ -142,13 +188,13 @@ internal sealed class Controller : IDisposable
         try
         {
             var s=audio.Read();
-            if (!s.Exists) audio.Start(volume);
+            if (!s.Exists) audio.Start(volume,(pending ?? saved).Listening);
             else if (s.Stream=="offline")
             {
                 audio.Signal("stop");
                 retryUntil=Environment.TickCount64+6000;
             }
-            else if (s.Playing) audio.Signal("stop");
+            else if (s.Active || s.Stream=="unresponsive") audio.Signal("stop");
             audioBusy=Environment.TickCount64+900;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
@@ -161,7 +207,7 @@ internal sealed class Controller : IDisposable
         try
         {
             var current=audio.Read();
-            if (!current.Playing || !current.Gain) { Notice("Volume needs the current receiver."); Poll(); return; }
+            if (!current.Active || !current.Gain) { Notice("Volume needs the current receiver."); Poll(); return; }
             volume=Math.Clamp(value,0,100);
             audio.Gain(volume);
         }
@@ -169,6 +215,15 @@ internal sealed class Controller : IDisposable
             WaitHandleCannotBeOpenedException or InvalidOperationException)
         { Notice("Audio volume is unavailable."); Poll(); }
     }
+    internal void ReconnectAudio()
+    {
+        if (!State.Audio.Enabled || !State.Audio.On) return;
+        try { audio.Signal("reconnect"); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or
+            WaitHandleCannotBeOpenedException or InvalidOperationException)
+        { Notice("Audio reconnect unavailable."); Poll(); }
+    }
+
     internal void OpenAudio()
     {
         try { using var mixer=Process.Start(new ProcessStartInfo("ms-settings:apps-volume") {UseShellExecute=true}); }
@@ -201,7 +256,20 @@ internal sealed class Controller : IDisposable
         catch (Exception ex) when (ex is Win32Exception or InvalidOperationException or IOException)
         { Notice("Unable to open Dragon."); Poll(); }
     }
-    internal void Quit() { timer.Stop(); guard.Dispose(); }
+    private void SaveChoice()
+    {
+        if (pending==null) return;
+        if (pending.Save()) { saved=pending; pending=null; }
+        else { Notice("Couldn’t save playback preferences."); saveAfter=Environment.TickCount64+60000; }
+    }
+    internal void AllowCrossings()
+    {
+        locked=false;
+        paused.Clear();
+        UpdateGuard();
+        Poll();
+    }
+    internal void Quit() { timer.Stop(); guard.Dispose(); SaveChoice(); }
     public void Dispose() { Quit(); timer.Dispose(); }
     [DllImport("user32.dll")] private static extern bool IsIconic(nint window);
     [DllImport("user32.dll")] private static extern bool ShowWindowAsync(nint window,int action);
