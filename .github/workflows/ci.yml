@@ -161,7 +161,7 @@ jobs:
               pbnjson/c/*) upstream=webosose/libpbnjson/eb518b7a0c4706c9191de069992ae49812fc4fbc ;;
               *) exit 1 ;;
             esac
-            curl --fail --silent --show-error --location --max-time 30 \
+            curl --fail --silent --show-error --location --max-time 30 --retry 5 --retry-all-errors \
               "https://raw.githubusercontent.com/$upstream/include/public/$header" -o "$headers/$header"
           done < native/tests/ls2-headers.sha256
           (cd "$headers" && sha256sum -c "$GITHUB_WORKSPACE/native/tests/ls2-headers.sha256")
