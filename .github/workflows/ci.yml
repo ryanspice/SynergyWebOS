@@ -6,7 +6,8 @@
 #   2. detect-build — reports whether a build entry point exists yet.
 #   3. build-test   — legacy web 0.3.4 build/package + suite on Windows. It is
 #                     migration source, not the native app.
-#   4. native       — native C++20 Release + CTest and ASan/UBSan on Linux.
+#   4. native       — native C++20 Release + CTest and ASan/UBSan on Linux,
+#                     one runner each.
 #   5. bridge       — desktop input bridge build, CTest, synthetic mTLS
 #                     loopback checks and the bounded sustained fairness
 #                     regression against the production proxy.
@@ -90,11 +91,25 @@ jobs:
         with:
           node-version: '22'
 
+      # The CLI version is pinned, so its install only changes with this key.
+      - name: Cache webOS CLI
+        id: ares
+        uses: actions/cache@v6
+        with:
+          path: .ares
+          key: ares-cli-3.2.6-node22-${{ runner.os }}
+
       - name: Install webOS CLI for packaging
+        if: steps.ares.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Path .ares -Force | Out-Null
           npm install --prefix .ares --no-save --no-package-lock @webos-tools/cli@3.2.6
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Select webOS CLI
+        shell: pwsh
+        run: |
           "ARES_CLI_DIR=$((Resolve-Path .ares).Path)" >> $env:GITHUB_ENV
 
       - name: Install dependencies (if declared)
@@ -115,9 +130,13 @@ jobs:
         run: ./tests/lib/Run-Tests.ps1
 
   native:
-    name: Native 0.4.1 (Linux host)
+    name: Native 0.4.1 (Linux host, ${{ matrix.build }})
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        build: [Release, ASan/UBSan]
     env:
       PYTHONUTF8: '1'
     steps:
@@ -148,21 +167,27 @@ jobs:
           (cd "$headers" && sha256sum -c "$GITHUB_WORKSPACE/native/tests/ls2-headers.sha256")
 
       - name: Configure Release
+        if: matrix.build == 'Release'
         run: >-
           cmake -S native -B native/build/ci -G Ninja -DCMAKE_BUILD_TYPE=Release -DSYNERGY_STRICT=ON
           -DSYNERGY_ENABLE_LS2_TESTS=ON -DSYNERGY_LS2_TEST_INCLUDE_DIR="$RUNNER_TEMP/ls2-test-headers"
 
       - name: Build Release
+        if: matrix.build == 'Release'
         run: cmake --build native/build/ci --parallel 4
 
+      # The recovery tests mostly wait on real backoff timers. Each has its own
+      # daemon, port and temporary directory, so they can wait at the same time.
       - name: Test Release
+        if: matrix.build == 'Release'
         run: |
           fixture_root="$(mktemp -d /tmp/sy041.XXXXXX)"
           trap 'rm -rf -- "$fixture_root"' EXIT
           SYNERGY_TEST_POSIX_ROOT="$fixture_root" TMPDIR="$fixture_root" \
-            ctest --test-dir native/build/ci --output-on-failure
+            ctest --parallel 4 --test-dir native/build/ci --output-on-failure
 
       - name: Build and test desktop input bridge
+        if: matrix.build == 'Release'
         run: |
           cmake -S desktop/input-bridge -B desktop/input-bridge/build/ci -G Ninja -DCMAKE_BUILD_TYPE=Release
           cmake --build desktop/input-bridge/build/ci --parallel 4
@@ -174,20 +199,23 @@ jobs:
           python3 desktop/input-bridge/tests/native_proxy_e2e.py desktop/input-bridge/build/ci/synergy-input-bridge native/build/ci/synergy-daemon native/build/ci/synergy-tvctl
 
       - name: Configure ASan/UBSan
+        if: matrix.build == 'ASan/UBSan'
         run: >-
           cmake -S native -B native/build/asan -G Ninja -DCMAKE_BUILD_TYPE=Debug -DSYNERGY_STRICT=ON
           -DSYNERGY_SANITIZE=ON -DSYNERGY_BUILD_UI=OFF -DSYNERGY_ENABLE_LS2_TESTS=ON
           -DSYNERGY_LS2_TEST_INCLUDE_DIR="$RUNNER_TEMP/ls2-test-headers"
 
       - name: Build ASan/UBSan
+        if: matrix.build == 'ASan/UBSan'
         run: cmake --build native/build/asan --parallel 4
 
       - name: Test ASan/UBSan
+        if: matrix.build == 'ASan/UBSan'
         run: |
           fixture_root="$(mktemp -d /tmp/sy041.XXXXXX)"
           trap 'rm -rf -- "$fixture_root"' EXIT
           SYNERGY_TEST_POSIX_ROOT="$fixture_root" TMPDIR="$fixture_root" \
-            ctest --test-dir native/build/asan --output-on-failure
+            ctest --parallel 4 --test-dir native/build/asan --output-on-failure
 
   bridge:
     name: Desktop input bridge (Linux fixtures)
@@ -254,16 +282,38 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
+      # vcpkg checks each cached package against its own ABI hash (compiler,
+      # port and triplet) and rebuilds when it differs. The key follows the
+      # runner image and vcpkg revision so rebuilt packages get saved too.
+      - name: Read vcpkg revision
+        id: vcpkg
+        shell: pwsh
+        run: |
+          $revision = git -C $env:VCPKG_INSTALLATION_ROOT rev-parse HEAD
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "key=$env:ImageOS-$env:ImageVersion-$revision" >> $env:GITHUB_OUTPUT
+          $cache = Join-Path $env:RUNNER_TEMP 'vcpkg-cache'
+          New-Item -ItemType Directory -Path $cache -Force | Out-Null
+          "VCPKG_DEFAULT_BINARY_CACHE=$cache" >> $env:GITHUB_ENV
+
+      - name: Cache vcpkg packages
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/vcpkg-cache
+          key: vcpkg-openssl-x64-release-${{ steps.vcpkg.outputs.key }}
+          restore-keys: vcpkg-openssl-x64-release-
+
+      # Only the Release configuration is built below, so skip debug OpenSSL.
       - name: Install OpenSSL 3 x64 with vcpkg
         shell: pwsh
         run: |
-          & "$env:VCPKG_INSTALLATION_ROOT\vcpkg.exe" install openssl:x64-windows
+          & "$env:VCPKG_INSTALLATION_ROOT\vcpkg.exe" install openssl:x64-windows-release --host-triplet=x64-windows-release
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Configure MSVC x64 build
         shell: pwsh
         run: |
-          cmake -S desktop/input-bridge -B desktop/input-bridge/build/windows -G "Visual Studio 17 2022" -A x64 "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
+          cmake -S desktop/input-bridge -B desktop/input-bridge/build/windows -G "Visual Studio 17 2022" -A x64 -DVCPKG_TARGET_TRIPLET=x64-windows-release "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build and test bridge
