@@ -268,18 +268,20 @@ if(BUILD_TESTING)
           $<TARGET_FILE:synergy-daemon> ${scenario})
       set_tests_properties(native-recovery-${scenario} PROPERTIES TIMEOUT 45)
     endforeach()
+    set_tests_properties(native-recovery-repeat-cycles PROPERTIES COST 15)
     add_test(NAME native-recovery-backoff-default-window
       COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/client_recovery.py
         $<TARGET_FILE:synergy-daemon> backoff-default-window)
-    set_tests_properties(native-recovery-backoff-default-window PROPERTIES TIMEOUT 60)
+    # COST starts the longest waits first when CTest runs in parallel.
+    set_tests_properties(native-recovery-backoff-default-window PROPERTIES TIMEOUT 60 COST 35)
     add_test(NAME native-recovery-backoff-duration-over-window
       COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/client_recovery.py
         $<TARGET_FILE:synergy-daemon> backoff-duration-over-window)
-    set_tests_properties(native-recovery-backoff-duration-over-window PROPERTIES TIMEOUT 90)
+    set_tests_properties(native-recovery-backoff-duration-over-window PROPERTIES TIMEOUT 90 COST 40)
     add_test(NAME native-recovery-backoff-cap
       COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/client_recovery.py
         $<TARGET_FILE:synergy-daemon> backoff-cap)
-    set_tests_properties(native-recovery-backoff-cap PROPERTIES TIMEOUT 150)
+    set_tests_properties(native-recovery-backoff-cap PROPERTIES TIMEOUT 150 COST 62)
     add_test(NAME native-recovery-snapshot-coherence
       COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/client_recovery.py
         $<TARGET_FILE:synergy-daemon> snapshot-coherence)
