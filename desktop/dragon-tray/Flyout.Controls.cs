@@ -150,8 +150,8 @@ internal sealed partial class Flyout
                 Label(g, symbol, owner.glyph, c.Ink, ClientRectangle, TextFormatFlags.HorizontalCenter);
             else
             {
-                bool right = this == owner.openDragon;
-                var ink = right ? c.Accent : c.Ink;
+                bool right = this == owner.reconnectAudio;
+                var ink = !Enabled ? c.Muted : right ? c.Accent : c.Ink;
                 Label(g, symbol, owner.glyph, ink, owner.R(right ? 126 : 9, 0, 26, 34), TextFormatFlags.HorizontalCenter);
                 Label(g, Text, owner.body, ink, owner.R(right ? 4 : 40, 0, 116, 34),
                     right ? TextFormatFlags.Right : TextFormatFlags.Left);

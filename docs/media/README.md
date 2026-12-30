@@ -1,6 +1,6 @@
 # App screenshots
 
-The [project overview](../../README.md) pairs a Linux host capture of the webOS app with a Windows test render of Dragon Controls. Both use the app code from December 12, 2026. These examples use isolated data. For the physical LG trial, see the [direct receiver record](../dragon-test-candidate.md#evidence-since-the-initial-preflight).
+The [project overview](../../README.md) pairs a Linux host capture of the webOS app with a Windows test render of Dragon Connect. The TV example is from December 12, 2026 and the Windows panel is from December 15, 2026. These examples use isolated data. For the physical LG trial, see the [direct receiver record](../dragon-test-candidate.md#evidence-since-the-initial-preflight).
 
 | Image | What it shows |
 | --- | --- |
@@ -8,7 +8,7 @@ The [project overview](../../README.md) pairs a Linux host capture of the webOS 
 | [Input](native-input.png) | Protocol dimensions, Meta settings and cursor nudge. Plaintext approval is off. |
 | [Handoff](native-handoff.png) | The initial local corner reference. Saving it leaves the desktop layout alone. |
 | [Diagnostics](native-diagnostics.png) | Host renderer and permission status before running a probe. |
-| [Dragon Controls](dragon-controls.png) | The real Windows flyout drawn offscreen with simulated 48 kHz playback at 40%, laptop entry paused and TV entry allowed. |
+| [Dragon Connect](dragon-connect.png) | The real Windows flyout drawn offscreen with simulated 48 kHz playback at 40%, laptop entry paused and TV entry allowed. |
 
 ## Reproduce the TV panels
 
@@ -47,6 +47,6 @@ The synthetic click selects the packaged profile. It never saves, connects or st
 
 ## Reproduce the Windows flyout
 
-Run the [Windows checks](../../desktop/dragon-tray/README.md#build-and-verify) with an output PNG path. The WinForms fixture draws the flyout and its child controls with sample states and a generic laptop label. It uses a private test channel without real playback or pairing. Theme and display scaling can affect the result. The example uses the dark theme at 376 × 442 pixels.
+Run the [Windows checks](../../desktop/dragon-tray/README.md#build-and-verify) with an output PNG path. The WinForms fixture draws the flyout and its child controls with sample states and a generic laptop label. It uses a private test channel without real playback or pairing. Theme and display scaling can affect the result. The example uses the dark theme at 376 × 563 pixels.
 
 The SVG badges are static labels. The TV verification badge refers to acceptance of the packaged candidate.

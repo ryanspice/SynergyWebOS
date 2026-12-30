@@ -28,3 +28,20 @@ else()
   target_compile_options(bridge-wire-test PRIVATE -Wall -Wextra -Wpedantic -Wshadow -Werror)
 endif()
 add_test(NAME bridge-wire COMMAND bridge-wire-test)
+
+if(WIN32)
+  add_executable(dragon-bridge-start WIN32 quiet_start.cpp)
+  add_executable(quiet-child-test tests/quiet_child.cpp)
+  foreach(target dragon-bridge-start quiet-child-test)
+    if(MSVC)
+      target_compile_options(${target} PRIVATE /W4 /WX /permissive-)
+    elseif(MINGW)
+      target_link_options(${target} PRIVATE -municode)
+    endif()
+  endforeach()
+  add_test(NAME quiet-start COMMAND "${CMAKE_COMMAND}"
+    "-Dlauncher=$<TARGET_FILE:dragon-bridge-start>"
+    "-Dfixture=$<TARGET_FILE:quiet-child-test>"
+    "-Dsandbox=${CMAKE_CURRENT_BINARY_DIR}/quiet fixture/$<CONFIG>"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/quiet_start.cmake")
+endif()

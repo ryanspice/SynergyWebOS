@@ -140,4 +140,8 @@ prove what was visible. To stop, interrupt the foreground sink or send TERM
 to **only its verified PID** on the TV. Check for child exit, disappearance
 of both virtual devices and released buttons and keys. This operator stop is
 separate from Pause, an edge switch, an app Stop control or stopping audio.
+The sink signals its own child on setup failure or Stop, including a Stop
+received while waiting for the peer to exit. Normal completion allows one
+second for a clean exit. After TERM the sink allows 500 ms before escalating
+to KILL and waits up to one more second to collect the child's exit status.
 There is no automatic restart, permanent install or unattended renewal.

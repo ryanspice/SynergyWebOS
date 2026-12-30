@@ -51,6 +51,9 @@ review without changing the trust model or adding controller features:
   completes; only unsent state is discarded. Transport progress, partial-frame
   progress and an overall transfer budget are tracked separately from input
   freshness, so a large but progressing transfer is not treated as stale.
+  Each unfinished frame has a five-second stall limit and a 60-second total
+  transfer limit in either direction. A read that finishes one frame and
+  starts another gives the new frame its own transfer budget.
 - The incremental frame limit now matches the protocol's 4 MiB maximum. The
   parser still retains only a 14-byte command head, not the payload.
 - TLS writes wait for the readiness OpenSSL requested instead of retrying a
@@ -64,6 +67,33 @@ button. `docs/decisions.md` records the deliberately deferred single-active-
 session listener change (D-013).
 
 ## Build
+
+### Short network interruptions
+
+The bridge disables Nagle's algorithm on both TCP connections for prompt delivery
+of small input and keepalive messages. A blocked write has five seconds to
+progress while unfocused. During capture the limit stays at three seconds.
+Closed sockets, TLS failures and invalid frames end the session immediately.
+The listener stays available for the next authenticated connection.
+
+On Windows, session endings are recorded in
+`%LOCALAPPDATA%\DragonConnect\bridge-events.log` with UTC epoch seconds,
+elapsed milliseconds and a categorized reason. The next record after 64 KiB
+starts a fresh file. No packet payloads, addresses or command lines are logged.
+
+### Quiet Windows sign-in
+
+For Dragon Connect, place the Windows build's `dragon-bridge-start.exe` beside
+`synergy-input-bridge.exe`. Change only the existing bridge Startup shortcut's
+target to the launcher. Keep its arguments and working directory intact.
+Use one shortcut. The launcher runs the sibling bridge without a console,
+returns early failures for two seconds and exits. The bridge continues to
+accept new sessions after a disconnect. It does not restart after process exit.
+
+To restore console diagnostics at the next sign-in, point the same shortcut
+back to the bridge. Avoid launching a second listener during a live session.
+Run `ctest --test-dir .ai/evidence/input-041-proxy-win -C Release` to check
+argument forwarding and console absence with an isolated test executable.
 
 Use CMake, a C++20 compiler and OpenSSL 3 development libraries. Windows also uses
 the system WinSock and XInput libraries; no capture driver is installed.

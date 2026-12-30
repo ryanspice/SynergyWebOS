@@ -13,6 +13,7 @@ internal sealed class TrayShell : ApplicationContext
     private readonly Flyout panel;
     private readonly NotifyIcon tray;
     private readonly ContextMenuStrip menu = new();
+    private NetworkPanel? network;
     private Icon icon;
     private bool disposed;
 
@@ -22,11 +23,25 @@ internal sealed class TrayShell : ApplicationContext
         panel = new Flyout(controller);
         // Create the window once. No browser, process start or network request on click.
         _ = panel.Handle;
-        menu.Items.Add("Open controls", null, (_, _) => ShowPanel());
-        menu.Items.Add("Open Dragon", null, (_, _) => controller.OpenDragon());
+        menu.Items.Add("Open Dragon Connect", null, (_, _) => ShowPanel());
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add("Network status…",null,(_,_)=>{
+            if(network==null || network.IsDisposed)network=new NetworkPanel(controller);
+            if(!network.Visible) network.Show();
+            network.Activate();
+        });
+        var audio=menu.Items.Add("TV audio",null,(_,_)=>controller.Toggle("audio"));
+        var reconnect=menu.Items.Add("Reconnect TV audio", null, (_, _) => controller.ReconnectAudio());
+        menu.Items.Add(new ToolStripSeparator());
+        var local=menu.Items.Add("Lock to this PC",null,(_,_)=>controller.Toggle("lock"));
+        var allow=menu.Items.Add("Allow all crossings",null,(_,_)=>controller.AllowCrossings());
+        menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Windows volume mixer", null, (_, _) => controller.OpenAudio());
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add("Exit companion", null, (_, _) =>
+        var setup=new ToolStripMenuItem("Advanced");
+        setup.DropDownItems.Add("Synergy pairing and layout…",null,(_,_)=>controller.OpenDragon());
+        menu.Items.Add(setup);
+        menu.Items.Add("Exit Dragon Connect", null, (_, _) =>
         {
             controller.Quit();
             ExitThread();
@@ -34,6 +49,13 @@ internal sealed class TrayShell : ApplicationContext
         menu.ShowImageMargin = false;
         menu.Opening += (_, _) =>
         {
+            var s=controller.State;
+            audio.Text=s.Audio.On ? "Stop TV audio" : "Start TV audio";
+            audio.Enabled=s.Audio.Enabled;
+            reconnect.Enabled=s.CanReconnect;
+            local.Text=s.Lock.On ? "Unlock this PC’s edges" : "Lock to this PC";
+            local.Enabled=s.Lock.Enabled;
+            allow.Enabled=s.Lock.On || (s.Book.Enabled && !s.Book.On) || (s.Tv.Enabled && !s.Tv.On);
             var colors = Palette.Current();
             menu.ForeColor = colors.Ink;
             menu.BackColor = colors.Card;
@@ -66,7 +88,7 @@ internal sealed class TrayShell : ApplicationContext
     {
         if (disposed) return;
         var state = controller.State;
-        var tip = $"{state.Heading} · {state.Detail}";
+        var tip = $"{state.Heading} · {state.Detail} · {state.Network} · {state.Audio.Detail}";
         if (tip.Length > 120) tip = tip[..119] + "…";
         if (tray.Text != tip) tray.Text = tip;
         panel.Apply(state);
@@ -149,6 +171,7 @@ internal sealed class TrayShell : ApplicationContext
         tray.Dispose();
         icon.Dispose();
         menu.Dispose();
+        network?.Dispose();
         panel.Dispose();
     }
 

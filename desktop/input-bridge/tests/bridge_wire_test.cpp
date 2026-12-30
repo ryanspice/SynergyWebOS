@@ -83,6 +83,26 @@ void test_framer_sizes() {
     }
 }
 
+void test_frame_deadline() {
+    bridge_wire::Framer f;
+    bridge_wire::FrameDeadline timer;
+    auto read = [&](const bridge_wire::Bytes& chunk, std::int64_t now) {
+        const bool completed = f.consume(chunk);
+        timer.received(f, completed, now);
+    };
+    read({0}, 0);
+    for (int i = 1; i <= 61; ++i) {
+        read({0, 0, 4, 'C', 'N', 'O', 'P', 0}, i * 1000);
+        check(!timer.expired(i * 1000), "a new prefix starts a new transfer budget");
+    }
+    check(!timer.stalled(65999) && timer.stalled(66000), "stalled partial frame still times out");
+    read({0, 0, 4, 'C', 'N', 'O', 'P'}, 66000);
+    check(!timer.expired(200000) && !timer.stalled(200000), "idle at a boundary has no frame timer");
+    read({0, 0, 1, 0}, 200000);
+    for (int i = 1; i <= 60; ++i) read({1}, 200000 + i * 1000);
+    check(!timer.stalled(260000) && timer.expired(260000), "progress cannot prolong one frame forever");
+}
+
 void test_queue() {
     bridge_wire::Queue queue;
     queue.push(body(100, 1));
@@ -616,8 +636,11 @@ void test_classic_write_to_boundary() {
 
 int main() {
     try {
+        check(bridge_wire::relay_progress_ms(false)==5000, "unfocused write grace");
+        check(bridge_wire::relay_progress_ms(true)==3000, "captured write stall stays bounded");
         test_framer_focus();
         test_framer_sizes();
+        test_frame_deadline();
         test_queue();
         test_rapid_press_release_edges();
         test_coalescing();

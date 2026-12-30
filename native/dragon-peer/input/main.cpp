@@ -1,6 +1,7 @@
 // Development-only TV input sink. The only connection is a private socketpair
 // to the paired Dragon peer. There is no network listener or daemon IPC here.
 #include "synergy/input.hpp"
+#include "peer_exit.hpp"
 #include <algorithm>
 #include <array>
 #include <cerrno>
@@ -155,11 +156,8 @@ int main(int argc,char** argv){
     }
     shutdown(pair[0],SHUT_RDWR);
     close(pair[0]);
-    if(stopping)kill(child,SIGTERM);
     int status=0;
-    pid_t waited;
-    do{waited=waitpid(child,&status,0);}while(waited<0&&errno==EINTR);
-    if(waited!=child)return 1;
+    if(!dragon_input::reap_peer(child,result!=0,stopping,status))return 1;
     if(stopping&&result==0){
         std::fprintf(stderr,"TV input stopped locally and child reaped\n");
         return 0;

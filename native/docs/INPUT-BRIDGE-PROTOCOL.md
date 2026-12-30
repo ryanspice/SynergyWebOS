@@ -75,6 +75,15 @@ refresh at least every 100 ms for connected pads. It sends a disconnected neutra
 state on hot-unplug. Outside captured focus it does no controller polling or
 forwarding. Socket waits remain cancellable; no uncontrolled busy loop.
 
+Controller refreshes originate at the proxy. Only a complete upstream classic
+frame, including a Core keepalive, renews the TV client's server idle deadline.
+If Core goes silent while a pad stays connected, the client still times out
+and releases held controls. After negotiation, the authenticated TV client
+allows five additional seconds without a complete classic frame only while
+unfocused. A configured 15-second idle limit therefore becomes 20 seconds
+outside capture. This grace never extends a partial-frame, controller,
+handshake or active-input deadline. Stop and explicit closes remain immediate.
+
 Controller and classic writes share one TLS byte stream, so a controller packet
 may only be inserted between classic frames. The classic writer therefore stops
 at legal protocol frame boundaries rather than at TCP receive-chunk boundaries:

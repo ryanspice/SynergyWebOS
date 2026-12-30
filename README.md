@@ -8,16 +8,16 @@
 
 **Share your keyboard and mouse with a rooted LG webOS TV. Listen to the TV through your PC.**
 
-Cross a mapped screen edge to control the TV, then move back to your desktop. The native TV app handles input settings. Its optional Windows companion puts volume and pointer controls in the notification area.
+Cross a mapped screen edge to control the TV, then move back to your desktop. The native TV app handles input settings. Dragon Connect is the Windows control panel for TV playback, connection health and pointer crossings.
 
 <table>
   <tr>
     <th width="67%"><a href="native/README.md">SynergyWebOS for LG TVs</a></th>
-    <th width="33%"><a href="desktop/dragon-tray/README.md">Dragon Controls for Windows</a></th>
+    <th width="33%"><a href="desktop/dragon-tray/README.md">Dragon Connect for Windows</a></th>
   </tr>
   <tr>
     <td align="center"><a href="docs/media/native-connection.png"><img src="docs/media/native-connection.png" width="100%" alt="TV Connection panel in dry run with the Dragon via bridge profile selected"></a></td>
-    <td align="center"><a href="docs/media/dragon-controls.png"><img src="docs/media/dragon-controls.png" width="100%" alt="Windows tray with TV audio at 40 percent, laptop entry paused and TV entry allowed"></a></td>
+    <td align="center"><a href="docs/media/dragon-connect.png"><img src="docs/media/dragon-connect.png" width="100%" alt="Windows tray with TV audio at 40 percent, laptop entry paused and TV entry allowed"></a></td>
   </tr>
   <tr>
     <td valign="top">Choose a profile, try a dry run and review input events before enabling real input.</td>
@@ -36,7 +36,7 @@ Cross a mapped screen edge to control the TV, then move back to your desktop. Th
 | Join Dragon directly from a development TV | [Go peer and C++ input receiver](native/dragon-peer/README.md) | Attended enrollment, authenticated reconnect and visible pointer movement were tested on one TV. Typing and long-running operation remain open. This path requires no PC bridge. |
 | Use the packaged app's Dragon compatibility profile | [PC input bridge](desktop/input-bridge/README.md) | This profile requires a paired bridge. Mutual TLS protects the TV-to-bridge connection. The server still needs the classic input path. |
 | Use a classic Synergy server | [Native TV app](native/README.md) | Direct classic input requires explicit consent to plaintext on a trusted private network. |
-| Control crossings and listen to the TV on Windows | [Dragon Controls](desktop/dragon-tray/README.md) | An optional .NET tray utility controls local pointer boundaries and separate audio playback on the tested setup. It cannot pause a remote peer or stream audio through Dragon. |
+| Control crossings and listen to the TV on Windows | [Dragon Connect](desktop/dragon-tray/README.md) | The Windows tray app manages local pointer boundaries and separate TV audio playback. It cannot pause a remote peer or stream audio through Dragon. |
 
 The [test record](docs/dragon-test-candidate.md#evidence-since-the-initial-preflight) separates the December 8 bridge trial from the December 12 direct receiver trial. Each used a different input path. A successful desktop Pause/Resume does not establish that the TV can independently release held input.
 

@@ -324,11 +324,11 @@ def main() -> int:
     fixture: Path | None = None
     started = time.monotonic()
     try:
-        with tempfile.TemporaryDirectory(prefix="ephemeral-proxy-pki-", dir=EVIDENCE) as temp:
+        with tempfile.TemporaryDirectory(prefix="ephemeral-proxy-pki-", dir=os.getenv("SYNERGY_TEST_POSIX_ROOT") or EVIDENCE) as temp:
             temp_path = Path(temp)
             certs = make_certificates(temp_path)
             check_upstream_tls(binary, temp_path, certs)
-            fixture = EVIDENCE / "controller-fixture.txt"
+            fixture = temp_path / "controller-fixture.txt"
             write_fixture(fixture, [
                 "0 1 62463 -32768 32767 -12345 23456 255 128",
                 "1 1 1 -1 1 -2 2 1 254",
@@ -556,7 +556,7 @@ def main() -> int:
             tv3.close()
             server3.close()
 
-            check(not fixture.with_name(fixture.name + ".next").exists(),
+            check(not fixture.with_suffix(".next").exists(),
                   "atomic fixture replacement leaves no temporary file")
             fixture.unlink(missing_ok=True)
     except Exception as exc:
