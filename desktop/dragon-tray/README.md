@@ -97,4 +97,5 @@ input bridge picks up changes within half a second while the TV has focus.
 
 Settings belong to the Windows slot, not to a particular pad. They change only what
 the TV receives: PC games still see the pad. Pads paired directly to the TV are
-covered by `native/pad-fix`.
+covered by `native/pad-fix`. This feature is a draft: it has passed synthetic
+checks only and still needs a trial with a real controller.

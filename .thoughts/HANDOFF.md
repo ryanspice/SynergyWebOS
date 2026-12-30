@@ -1,5 +1,22 @@
 # Integration handoff
 
+## Everything is on main, December 30, 2026
+
+Local branches and saved worktree edits were consolidated into `main` through
+PRs 28 to 31. Start new work from `main`. Being on `main` does not mean installed:
+
+| Part | On the devices | Still to do |
+| --- | --- | --- |
+| Windows bridge | Running, from the source in PR 28 | Per-controller routing (PR 31) is not in the running build |
+| Dragon Connect tray | Installed with the Scroll Lock guard | In-place audio reconnect and the controller panel are not installed |
+| TV return shortcut, Alt+Escape | Installed December 29, tested with synthetic input | Try it with the shared mouse and keyboard |
+| TV stuck-key fix | Not installed | Needs an ARM build and an approved TV update |
+| [TV pad service](../native/pad-fix/README.md) | Not installed | Needs a trial with a real controller |
+
+The tray check "stored level and reserve" can fail with the default Windows
+TEMP folder. Set TEMP and TMP to a project folder before running it. NAudio
+stays at 2.3.0 because 2.4.0 does not compile with `Receiver.cs`.
+
 ## December 2026 review
 
 Use the [candidate plan](../docs/dragon-test-candidate.md) and [current scope](../README.md).
