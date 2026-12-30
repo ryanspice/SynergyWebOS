@@ -370,6 +370,16 @@ namespace {
         check(deck.pointer({400,215},false),"pointer moving onto a new control requests a redraw");
         check(!deck.pointer({402,216},false),"pointer moving within the focused control does not");
         check(!deck.pointer({5,5},false),"pointer over empty space does not");
+        deck.activate("tab-input");
+        r.begin(spice::Viewport::make(1920,1080,1920,1080));deck.draw(r);r.end();
+        check(deck.pointer({1550,500},true),"release shortcut is selectable");
+        check(deck.report().get("draft").get("release_shortcut").str()=="alt-shift-escape","cycle release binding");
+        deck.activate("release-shortcut");
+        deck.activate("release-shortcut");
+        deck.activate("release-shortcut");
+        check(deck.report().get("draft").get("release_shortcut").str()=="off","release can be disabled");
+        deck.activate("release-shortcut");
+        check(deck.report().get("draft").get("release_shortcut").empty(),"default release preserves old profile");
     }
     void rendering(spice::Sdl& sdl,const std::filesystem::path& root){
         Broker broker(root/"render");synergy::ControlWorker worker(root/"render");

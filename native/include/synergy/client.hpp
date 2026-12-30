@@ -13,6 +13,7 @@ class Client {
     // a slow failed connect or handshake cannot reset the retry progression.
     struct Attempt {
         std::optional<int64_t> ready_at;
+        bool returned_to_host=false;
     };
     Platform& platform_;
     mutable std::mutex mutex_;

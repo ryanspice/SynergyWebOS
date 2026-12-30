@@ -60,6 +60,8 @@ class Session {
     // A deferred DKRP batch. Its repeats precede every later packet.
     struct Repeat {uint16_t id=0,mods=0,button=0;unsigned remaining=0;} repeat_;
     bool defer_repeats_=false;
+    bool return_requested_=false;
+    bool matches_release(uint16_t id,uint16_t mods,uint16_t button)const;
     void command(const char*);
     void modifiers(uint16_t,int64_t);
     void key_event(uint16_t,uint16_t,uint16_t,int,int64_t);
@@ -85,6 +87,7 @@ public:
     void release()noexcept;
     bool ready()const{return info_;}
     bool active()const{return active_;}
+    bool return_requested()const{return return_requested_;}
     size_t pressed()const{return keys_.size()+buttons_.size();}
 };
 }

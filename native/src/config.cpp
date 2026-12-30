@@ -72,6 +72,7 @@ namespace synergy {
         if(product=="dragon"&&!input_bridge)
             throw std::runtime_error("Dragon profile requires bridge transport until direct pinned TLS is available");
         if(home_target!="system"&&home_target!="off")throw std::runtime_error("Home target must be system or off");
+        if(!release_binding(release_shortcut))throw std::runtime_error("Invalid pointer release shortcut");
         if(std::string(locale_string(locale_from_string(locale)))!=locale)throw std::runtime_error("Locale must be en or fr-CA");
         if(home_delay_ms<0||home_delay_ms>5000||idle_timeout_ms<3000||idle_timeout_ms>60000)throw std::runtime_error("Invalid timeout");
         if(input_bridge){
@@ -99,6 +100,8 @@ namespace synergy {
         j.set("allow_plaintext",Json::boolean(allow_plaintext));
         j.set("cursor_keepalive",Json::boolean(cursor_keepalive));
         j.set("home_target",Json::string(home_target));
+        // Existing profiles keep their original shape until a non-default is chosen.
+        if(release_shortcut!=default_release_shortcut)j.set("release_shortcut",Json::string(release_shortcut));
         j.set("locale",Json::string(locale));
         j.set("home_delay_ms",Json::number(home_delay_ms));
         // Deliberately not persisted: production stays on the fixed 10 s policy
@@ -124,7 +127,7 @@ namespace synergy {
         if(!j.object_type())throw std::runtime_error("Config must be an object");
         Config c;
         const std::set<std::string> allowed{
-            "server","port","name","width","height","dry_run","allow_plaintext","cursor_keepalive","home_target","locale","home_delay_ms","idle_timeout_ms", "input_bridge","product","deskflow_126_repeat_compat","bridge_ca_file","bridge_cert_file","bridge_key_file","bridge_server_name"}
+            "server","port","name","width","height","dry_run","allow_plaintext","cursor_keepalive","home_target","release_shortcut","locale","home_delay_ms","idle_timeout_ms", "input_bridge","product","deskflow_126_repeat_compat","bridge_ca_file","bridge_cert_file","bridge_key_file","bridge_server_name"}
         ;
         for(const auto& [k,v]:j.members()){
             (void)v;
@@ -154,6 +157,7 @@ namespace synergy {
         text("server",c.server);
         text("name",c.name);
         text("home_target",c.home_target);
+        text("release_shortcut",c.release_shortcut);
         text("locale",c.locale);
         text("bridge_ca_file",c.bridge_ca_file);
         text("bridge_cert_file",c.bridge_cert_file);
