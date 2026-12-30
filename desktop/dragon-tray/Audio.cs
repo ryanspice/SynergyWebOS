@@ -14,6 +14,8 @@ internal sealed class Audio(Settings settings)
         internal bool Playing => Stream == "playing";
         internal bool Active => Stream is "playing" or "connecting" or "buffering" or "reopening" or "reconnecting";
         internal bool Exists => Stream is not "stopped";
+        // Older Dragon Controls sessions predate the reconnect event.
+        internal bool CanRetryInPlace => Stream=="offline" && Listening.HasValue;
         internal Row Control(bool enabled)
         {
             string text = Stream switch {
@@ -57,6 +59,11 @@ internal sealed class Audio(Settings settings)
         }
     }
 
+    internal bool TryReconnect()
+    {
+        if (!EventWaitHandle.TryOpenExisting(Name("reconnect"),out var handle)) return false;
+        using (handle) return handle.Set();
+    }
     internal void SetListening(bool enabled)
     {
         using var handle = EventWaitHandle.OpenExisting(Name("listen-mode"));

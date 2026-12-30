@@ -140,7 +140,7 @@ internal sealed partial class Flyout : Form
         var before = state;
         state = value;
         audio.Set(value.Audio, value.AudioDevice);
-        reconnectAudio.Enabled=value.Audio is { On:true, Enabled:true };
+        reconnectAudio.Enabled=value.CanReconnect;
         hints.SetToolTip(reconnectAudio,reconnectAudio.Enabled ?
             "Reconnect just the TV audio stream" : "Turn on TV audio to reconnect");
         reserve.Set(value.Reserve ?? new Row(false,false,"Start TV audio to enable"));

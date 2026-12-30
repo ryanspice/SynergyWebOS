@@ -5,7 +5,10 @@ namespace DragonTray;
 internal record Row(bool On, bool Enabled, string Detail);
 internal record Snapshot(string Heading, string Detail, Row Audio, Row Lock, Row Book, Row Tv,
     string AudioDevice, int Volume, string Message, Row? Reserve=null,
-    string Network="", string History="", string Health="");
+    string Network="", string History="", string Health="",bool RetryOffline=false)
+{
+    internal bool CanReconnect => Audio.Enabled && (Audio.On || RetryOffline);
+}
 internal record Settings(string TvAddress, string IdentityPath, string HostKeysPath, string AudioChannel,
     string[] BookNames, string[] TvNames, string[] LegacyNames, string Profile, string? BridgeScreen=null);
 
@@ -41,7 +44,9 @@ internal static class Program
             {
                 var audio=new Audio(settings);
                 var saved=PlaybackChoice.Load();
-                if (!audio.Read().Exists) audio.Start(saved.Volume,saved.Listening);
+                var status=audio.Read();
+                if (!status.Exists) audio.Start(saved.Volume,saved.Listening);
+                else if (status.CanRetryInPlace) audio.TryReconnect();
             }
             using var mutex = new Mutex(true, Key, out bool owner);
             using var show = new EventWaitHandle(false, EventResetMode.AutoReset, Key + ".show");

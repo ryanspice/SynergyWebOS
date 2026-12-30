@@ -156,7 +156,7 @@ internal sealed class Controller : IDisposable
             "Connection checks start with audio";
         var next = new Snapshot("Dragon Connect",link,
             a,l,Device("book"),Device("tv"),"Windows default output",volume,now<messageUntil ? message : "",
-            reserve,network,health?.History ?? "",stats);
+            reserve,network,health?.History ?? "",stats,status.CanRetryInPlace);
         if (next!=State) { State=next; Changed?.Invoke(); }
     }
     internal void Refresh() { nextLayout=0; Poll(); }
@@ -189,6 +189,10 @@ internal sealed class Controller : IDisposable
         {
             var s=audio.Read();
             if (!s.Exists) audio.Start(volume,(pending ?? saved).Listening);
+            else if (s.CanRetryInPlace)
+            {
+                if (!audio.TryReconnect()) Notice("Audio reconnect unavailable.");
+            }
             else if (s.Stream=="offline")
             {
                 audio.Signal("stop");
@@ -217,8 +221,13 @@ internal sealed class Controller : IDisposable
     }
     internal void ReconnectAudio()
     {
-        if (!State.Audio.Enabled || !State.Audio.On) return;
-        try { audio.Signal("reconnect"); }
+        if (!State.CanReconnect) return;
+        try
+        {
+            if (audio.TryReconnect()) audioBusy=Environment.TickCount64+900;
+            else Notice("Audio reconnect unavailable.");
+            Poll();
+        }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or
             WaitHandleCannotBeOpenedException or InvalidOperationException)
         { Notice("Audio reconnect unavailable."); Poll(); }

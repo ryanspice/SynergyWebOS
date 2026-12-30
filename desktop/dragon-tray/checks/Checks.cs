@@ -387,6 +387,26 @@ internal static class Checks
         using var stop=new EventWaitHandle(false,EventResetMode.AutoReset,prefix+"stop");
         using var mode=new EventWaitHandle(false,EventResetMode.ManualReset,prefix+"listen-mode");
         using var retry=new EventWaitHandle(false,EventResetMode.AutoReset,prefix+"reconnect");
+        void PublishOffline(string error)
+        {
+            var b=Encoding.UTF8.GetBytes(System.Text.Json.JsonSerializer.Serialize(new {
+                stream="offline",gain_control=true,blocks=2047,volume=71,listening=true,error,
+                updated=DateTimeOffset.UtcNow.ToUnixTimeSeconds() })+"\0");
+            writer.WriteArray(0,b,0,b.Length);
+        }
+        PublishOffline("Check TV mixer or SSH");
+        using (var ctrl=new Controller(s,monitor:false))
+        {
+            Expect(!ctrl.State.Audio.On && ctrl.State.Audio.Enabled,"offline listener can retry");
+            ctrl.ReconnectAudio();
+            Expect(retry.WaitOne(0) && !stop.WaitOne(0),"offline reconnect reuses the receiver");
+        }
+        using (var ctrl=new Controller(s,monitor:false))
+        {
+            ctrl.Toggle("audio");
+            Expect(retry.WaitOne(0) && !stop.WaitOne(0) && ctrl.State.Volume==71 &&
+                ctrl.State.Reserve?.On==true,"retry switch keeps the offline receiver and its choices");
+        }
         audio.SetListening(true);
         Expect(mode.WaitOne(0) && mode.WaitOne(0),"mode remains enabled");
         audio.SetListening(false);

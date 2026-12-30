@@ -52,7 +52,7 @@ internal sealed class TrayShell : ApplicationContext
             var s=controller.State;
             audio.Text=s.Audio.On ? "Stop TV audio" : "Start TV audio";
             audio.Enabled=s.Audio.Enabled;
-            reconnect.Enabled=s.Audio is { On:true, Enabled:true };
+            reconnect.Enabled=s.CanReconnect;
             local.Text=s.Lock.On ? "Unlock this PC’s edges" : "Lock to this PC";
             local.Enabled=s.Lock.Enabled;
             allow.Enabled=s.Lock.On || (s.Book.Enabled && !s.Book.On) || (s.Tv.Enabled && !s.Tv.On);
