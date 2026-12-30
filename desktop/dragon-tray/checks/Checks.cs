@@ -341,6 +341,12 @@ internal static class Checks
             s with { BridgeScreen="old-tv" },"desktop").Single().Device=="legacy","legacy stays separate");
         Expect(Edge.Parse(["section: links","desktop:","right = fixture-bridge","end"],s,"desktop")
             .Single().Device=="other","no implicit bridge mapping");
+        var free=new HashSet<string>();
+        Expect(Controller.Blocked(borders,false,false,free).Length==0,"open by default");
+        Expect(Controller.Blocked(borders,false,true,free).SequenceEqual(borders),"Scroll Lock blocks every exit");
+        Expect(Controller.Blocked(borders,true,false,free).SequenceEqual(borders),"manual lock blocks every exit");
+        Expect(Controller.Blocked(borders,false,false,new HashSet<string>{"book"}).Single().Device=="book",
+            "pause blocks one destination");
         string prefs=Path.Combine(Path.GetTempPath(),channel,"test-playback.json");
         Expect(PlaybackChoice.Load(prefs)==new PlaybackChoice(40,false),"first start defaults");
         var last=new PlaybackChoice(71,true);

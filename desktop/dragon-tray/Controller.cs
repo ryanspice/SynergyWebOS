@@ -12,7 +12,9 @@ internal sealed class Controller : IDisposable
     private readonly CrossingGuard guard = new();
     private readonly System.Windows.Forms.Timer timer = new() { Interval=550 };
     private readonly HashSet<string> paused = [];
-    private bool locked, running;
+    private readonly System.Windows.Forms.Timer scrollTimer = new() { Interval=50 };
+    private bool locked, running, scrollLock;
+    private int corePid;
     private Edge[] links=[];
     private string message="";
     private int volume=40;
@@ -34,6 +36,9 @@ internal sealed class Controller : IDisposable
             health=new ConnectionHealth();
             saved=PlaybackChoice.Load();
             volume=saved.Volume;
+            scrollLock=ScrollLockOn();
+            scrollTimer.Tick+=(_,_)=>CheckScrollLock();
+            scrollTimer.Start();
         }
         audio=new Audio(cfg);
         timer.Tick+=(_,_)=>Poll();
@@ -46,13 +51,26 @@ internal sealed class Controller : IDisposable
         message=value;
         messageUntil=Environment.TickCount64+6500;
     }
-    private static bool CoreIsUp()
+    // Reads only the Scroll Lock toggle. No keyboard hook, no other keys.
+    private static bool ScrollLockOn()=>(GetKeyState(0x91)&1)!=0;
+    private void CheckScrollLock()
+    {
+        bool on=ScrollLockOn();
+        if (on==scrollLock) return;
+        scrollLock=on;
+        UpdateGuard();
+        Poll();
+    }
+    private bool CoreIsUp()
     {
         var cores=Process.GetProcessesByName("synergy-core");
         try
         {
             if (cores.Length!=1) return false;
             var path=cores[0].MainModule?.FileName;
+            // Hooks run newest first. After a core restart ours must be installed
+            // again, or the core sees the crossing before the guard does.
+            if (corePid!=cores[0].Id) { corePid=cores[0].Id; guard.Dispose(); }
             return path!=null && path.Contains(@"\Synergy Dragon\", StringComparison.OrdinalIgnoreCase);
         }
         catch (Exception e) when (e is Win32Exception or InvalidOperationException) { return false; }
@@ -86,9 +104,11 @@ internal sealed class Controller : IDisposable
         UpdateGuard();
     }
     private static string Destination(Edge e)=>e.Device=="bridge" ? "tv" : e.Device;
+    internal static Edge[] Blocked(Edge[] links,bool locked,bool scrollLock,IReadOnlySet<string> paused)=>
+        links.Where(e=>locked || scrollLock || paused.Contains(Destination(e))).ToArray();
     private void UpdateGuard()
     {
-        try { guard.Apply(links.Where(e=>locked || paused.Contains(Destination(e))).ToArray()); }
+        try { guard.Apply(Blocked(links,locked,scrollLock,paused)); }
         catch (Win32Exception)
         {
             paused.Clear();
@@ -104,7 +124,7 @@ internal sealed class Controller : IDisposable
                 return new(false,false,"Legacy route only");
             return new(false,false,running ? "No mapped edge" : "Waiting for input sharing");
         }
-        if (locked) return new(false,false,"Locked to this PC");
+        if (locked || scrollLock) return new(false,false,scrollLock ? "Scroll Lock is on" : "Locked to this PC");
         string route=id=="tv" ? tvRoute : bookRoute;
         return paused.Contains(id) ? new(false,true,"Paused  ·  "+route) : new(true,true,route);
     }
@@ -139,7 +159,8 @@ internal sealed class Controller : IDisposable
             else if (now>=saveAfter) SaveChoice();
         }
         var a=status.Control(now>=audioBusy && retryUntil==0);
-        var l=new Row(locked,running && links.Length>0,locked ? "Pointer stays on this PC" :
+        var l=new Row(locked || scrollLock,running && links.Length>0 && !scrollLock,
+            scrollLock && links.Length>0 ? "Scroll Lock is on · pointer stays here" : locked ? "Pointer stays on this PC" :
             links.Length>0 ? "Block all mapped edges" : "No mapped edges");
         health?.Poll(settings.TvAddress,status.Active || NetworkOpen,now);
         string link=!running ? "Input sharing offline" : health?.Recovering==true ?
@@ -275,11 +296,13 @@ internal sealed class Controller : IDisposable
     {
         locked=false;
         paused.Clear();
+        if (scrollLock) Notice("Turn off Scroll Lock to allow crossings.");
         UpdateGuard();
         Poll();
     }
-    internal void Quit() { timer.Stop(); guard.Dispose(); SaveChoice(); }
-    public void Dispose() { Quit(); timer.Dispose(); }
+    internal void Quit() { timer.Stop(); scrollTimer.Stop(); guard.Dispose(); SaveChoice(); }
+    public void Dispose() { Quit(); timer.Dispose(); scrollTimer.Dispose(); }
+    [DllImport("user32.dll")] private static extern short GetKeyState(int key);
     [DllImport("user32.dll")] private static extern bool IsIconic(nint window);
     [DllImport("user32.dll")] private static extern bool ShowWindowAsync(nint window,int action);
     [DllImport("user32.dll")] private static extern bool SetForegroundWindow(nint window);
