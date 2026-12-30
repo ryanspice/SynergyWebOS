@@ -305,8 +305,33 @@ namespace synergy {
         }
         // Meta is always consumed; entry masks must never launch Home by themselves.
     }
+    bool Session::matches_release(uint16_t id,uint16_t mods,uint16_t button)const{
+        const auto* binding=release_binding(config_.release_shortcut);
+        if(!binding||!binding->key||!meta_.empty()||alt_fired_)return false;
+        // Keep the wire mask authoritative for inherited modifiers. Some
+        // servers omit a physically held modifier after its explicit DKDN.
+        unsigned held=mods&0xffu; // Ignore lock-state bits (Caps, Num, Scroll).
+        for(const auto& family:families)
+            for(int i=1;i<=2;++i)
+                if(keys_.contains(family[i])&&!synthetic_.contains(family[i]))
+                    held|=static_cast<unsigned>(family[0]);
+        if(held!=binding->modifiers)return false;
+        const int key=id==27?1:linux_key(id,button);
+        return key==binding->key&&!keys_.contains(key);
+    }
     void Session::key_event(uint16_t id,uint16_t mods,uint16_t button,int value,int64_t now){
         int c=linux_key(id,button);
+        if(button){
+            const auto held=pressed_.find(button);
+            if(value==1){
+                if(held!=pressed_.end()&&held->second!=c)key_event(id,mods,button,0,now);
+                if(c)pressed_[button]=c;
+            }
+            else if(held!=pressed_.end()){
+                c=held->second;
+                if(value==0)pressed_.erase(held);
+            }
+        }
         if(!c)return;
         if(is_meta(c)){
             if(value==1){
@@ -449,6 +474,7 @@ namespace synergy {
             std::fprintf(stderr,"synergy: button release failed\n");
         }
         keys_.clear();
+        pressed_.clear();
         buttons_.clear();
         meta_.clear();
         alt_.clear();
@@ -484,6 +510,7 @@ namespace synergy {
         hello_=true;
     }
     bool Session::handle(const Bytes& p,int64_t now,int64_t processing_now){
+        if(return_requested_)return false;
         if(processing_now<0)processing_now=now;
         while(pending())pump(now,repeat_.remaining);
         if(!hello_){
@@ -655,6 +682,13 @@ namespace synergy {
                     // The wire's uint16 count bounds delivery; a zero batch does nothing.
                     repeat_={u16(p,4),u16(p,6),u16(p,10),u16(p,8)};
                     if(!defer_repeats_)while(pending())pump(now,repeat_.remaining);
+                }
+                else if(cmd=="DKDN"&&matches_release(u16(p,4),u16(p,6),u16(p,8))){
+                    // COUT is server-to-client. End this connection to give the
+                    // host control even if the normal edge crossing is stuck.
+                    return_requested_=true;
+                    release();
+                    return false;
                 }
                 else key_event(u16(p,4),u16(p,6),u16(p,8),cmd=="DKDN"?1:0,now);
             }

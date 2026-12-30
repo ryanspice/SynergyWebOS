@@ -166,7 +166,7 @@ namespace synergy {
             std::string failure;
             try{
                 session(config,attempt);
-                if(running())failure="Server closed the session";
+                if(running()&&!attempt.returned_to_host)failure="Server closed the session";
             }
             catch(const std::exception& e){
                 failure=e.what();
@@ -180,16 +180,19 @@ namespace synergy {
             // One publish carries state, error and delay so a snapshot can never
             // pair "disconnected" with a delay that is not yet or no longer set.
             // It happens before the one-shot break so the last error is visible.
-            if(running())publish("disconnected",failure,once?0:static_cast<int64_t>(backoff)*1000,0);
+            // An intentional return gives the user time to clear the edge.
+            // Share the interruptible Stop wait without escalating retry delays.
+            const int64_t delay=attempt.returned_to_host?4000:static_cast<int64_t>(backoff)*1000;
+            if(running())publish("disconnected",failure,once?0:delay,0);
             if(once)break;
-            auto until=monotonic_ms()+backoff*1000;
+            auto until=monotonic_ms()+delay;
             while(running()&&monotonic_ms()<until){
                 pollfd wake{wake_,POLLIN,0};
                 const int result=poll(&wake,1,static_cast<int>(std::max<int64_t>(0,until-monotonic_ms())));
                 if(result>0)break;
                 if(result<0&&errno!=EINTR)break;
             }
-            backoff=std::min(30u,backoff*2);
+            backoff=attempt.returned_to_host?1u:std::min(30u,backoff*2);
         }
         {
             std::lock_guard lock(mutex_);
@@ -350,7 +353,10 @@ namespace synergy {
                         (std::equal(packet.payload.begin(),packet.payload.begin()+4,"DMMV") ||
                          std::equal(packet.payload.begin(),packet.payload.begin()+4,"DMRM"));
                     if(!motion)flush_motion();
-                    if(!protocol.handle(packet.payload,packet.received,monotonic_ms()))return;
+                    if(!protocol.handle(packet.payload,packet.received,monotonic_ms())){
+                        attempt.returned_to_host=protocol.return_requested();
+                        return;
+                    }
                     motion=false;
                     backlog_bytes-=bytes;
                     if(protocol.pending())repeat_received=packet.received;

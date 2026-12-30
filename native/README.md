@@ -6,6 +6,25 @@ Use a PC keyboard and mouse in webOS apps. The native 0.4.1 candidate gives you 
 
 **Connection** · Choose the desktop profile and enter the address and TV screen name. Keep **Dry run** on while checking the event counter. **Close UI** leaves the daemon running. Use **Stop / release input** to request a stop, then verify that held keys and buttons actually release.
 
+### Return the mouse to your PC
+
+While the TV owns the pointer, press **Alt+Escape** on the shared keyboard.
+The TV releases held inputs and closes the current input connection. Move
+the pointer away from the shared edge during the four-second pause. The
+packaged client reconnects automatically. Plain Escape still goes to the TV.
+
+In **Input → Return mouse to PC**, press OK to cycle through Alt+Escape,
+Alt+Shift+Escape, Alt+F12, Ctrl+Alt+F12 and Off. Use **Save**. Changes take
+effect on the next client start. For an existing connection, use **Stop /
+release input** and then **Save + Connect**. If the host consumes a shortcut
+before it reaches the TV, choose a different one.
+
+Both the settings app and the daemon need this update. Older profiles default
+to Alt+Escape. Non-default choices add `release_shortcut` to the saved
+profile. Return it to the default and save before using an older daemon that
+rejects unknown fields. The separate experimental Dragon peer ends its
+one-shot session on release and has no automatic reconnect.
+
 | Input | Handoff |
 | --- | --- |
 | [![Input panel with protocol dimensions, Meta behavior and cursor nudge](../docs/media/native-input.png)](../docs/media/native-input.png) | [![Handoff panel with a corner and delay saved as local reference values](../docs/media/native-handoff.png)](../docs/media/native-handoff.png) |

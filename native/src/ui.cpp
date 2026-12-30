@@ -392,6 +392,7 @@ namespace synergy {
                     say(T("notice.cursor"));
                 }
                 else if(id=="home-target")config_.home_target=config_.home_target=="system"?"off":"system";
+                else if(id=="release-shortcut")config_.release_shortcut=next_release_shortcut(config_.release_shortcut);
                 else if(id=="language"){
                     locale_dirty_=true;
                     locale_=locale_==Locale::En?Locale::FrCA:Locale::En;
@@ -591,6 +592,9 @@ namespace synergy {
                     field(r,"width",T("field.width"),std::to_string(config_.width),64,432,390);
                     field(r,"height",T("field.height"),std::to_string(config_.height),490,432,390);
                     field(r,"hold",T("field.hold"),std::to_string(config_.home_delay_ms),916,432,440);
+                    const auto* binding=release_binding(config_.release_shortcut);
+                    field(r,"release-shortcut",T("field.release"),
+                          binding&&binding->key?std::string(binding->label):T("value.off"),1392,432,464);
                     add("home-target",T("meta_target",{{"v",config_.home_target=="system"?T("value.system"):T("value.off")}}),{
                         64,582,390,66}
                     );

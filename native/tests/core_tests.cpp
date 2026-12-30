@@ -1109,6 +1109,26 @@ namespace {
             check(h.resets==2,"cycle cache reset on each Alt hold");
         }
         {
+            // A release may carry a different key ID than its press.
+            for(auto [down,up,button,code]:std::array<std::array<int,4>,4>{{
+                {0xefea,0xef7e,0x138,100},{0xef61,0xef15,0x137,99},
+                {0xefe3,0xefe9,0x1d,29},{'q',0,0x10,16}}}){
+                Harness h;
+                h.active();
+                h.session.handle(key("DKDN",static_cast<uint16_t>(down),0,button),200);
+                h.session.handle(key("DKRP",static_cast<uint16_t>(up),0,button),201);
+                h.session.handle(key("DKUP",static_cast<uint16_t>(up),0,button),202);
+                check(h.input.count('k',code,1)==1&&h.input.count('k',code,0)==1,"release follows the pressed button");
+                check(h.session.pressed()==0,"no key held after a relabelled release");
+            }
+            Harness h;
+            h.active();
+            h.session.handle(key("DKDN",'a',0,30),200);
+            h.session.handle(key("DKDN",0xefea,0,30),201);
+            h.session.handle(key("DKUP",0xefea,0,30),202);
+            check(h.session.pressed()==0,"relabelled press releases the earlier key");
+        }
+        {
             Config c;
             c.cursor_keepalive=true;
             Harness h(c);

@@ -341,6 +341,39 @@ def scenario_ready_unfocused(h: Harness) -> None:
         tls.close()
 
 
+def scenario_release_shortcut(h: Harness) -> None:
+    with listener() as server:
+        h.configure(server.getsockname()[1])
+        h.start()
+        chord = b"DKDN" + struct.pack("!HHH", 0xef1b, 4, 1)
+        with h.accept_tls(server) as tls:
+            h.negotiate(tls, 7)
+            send(tls, b"DMDN\x01")
+            expect_ack(tls, "held button")
+            send(tls, key_frame("DKDN", 0xefe9))
+            expect_ack(tls, "held Alt")
+            before = h.events()
+            started = now()
+            send(tls, chord)
+            wait_disconnected(h, 2)
+            status = h.status()
+            check(not status["error"] and status["next_retry_ms"] == 4000, "deliberate release delay")
+            check(h.events() == before + 2, "only the held key and button were released")
+            check(tls.recv(1) == b"", "socket closed before retry")
+        with h.accept_tls(server) as tls:
+            check(3.8 <= now() - started < 7, "retry after edge clearance interval")
+            h.negotiate(tls, None)
+            send(tls, chord)
+            expect_ack(tls, "unfocused shortcut ignored")
+            send(tls, b"CINN" + struct.pack("!HHIH", 100, 200, 8, 0))
+            expect_ack(tls, "new capture")
+            send(tls, chord)
+            wait_disconnected(h, 2)
+            started = now()
+            h.stop()
+            check(now() - started < 2 and h.state() == "stopped", "Stop interrupts release delay")
+
+
 def scenario_transport_loss(h: Harness) -> None:
     with listener() as server:
         h.configure(server.getsockname()[1])
@@ -867,6 +900,7 @@ def scenario_snapshot_coherence(h: Harness) -> None:
 
 SCENARIOS = {    "connect-recovery": scenario_connect_recovery,
     "ready-unfocused": scenario_ready_unfocused,
+    "release-shortcut": scenario_release_shortcut,
     "transport-loss": scenario_transport_loss,
     "disconnect-repeat-batch": scenario_disconnect_repeat_batch,
     "mixed-sustained": scenario_mixed_sustained,

@@ -222,6 +222,10 @@ if(BUILD_TESTING)
   target_link_libraries(synergy-tests PRIVATE synergy_core)
   strict(synergy-tests)
   add_test(NAME native-core COMMAND synergy-tests)
+  add_executable(synergy-release-tests tests/release_shortcut.cpp)
+  target_link_libraries(synergy-release-tests PRIVATE synergy_core)
+  strict(synergy-release-tests)
+  add_test(NAME release-shortcut COMMAND synergy-release-tests)
   if(NOT CMAKE_CROSSCOMPILING)
     # Host-only syscall fixture for the production backend. The linker wraps
     # every device-facing operation so this test can never open a host device.
@@ -260,7 +264,7 @@ if(BUILD_TESTING)
     # 10 s contract; backoff-default-window keeps it.
     foreach(scenario
         connect-recovery ready-unfocused transport-loss disconnect-repeat-batch
-        mixed-sustained sequence-scope reconnect-cinn resync-slots repeat-cycles
+        mixed-sustained sequence-scope reconnect-cinn resync-slots repeat-cycles release-shortcut
         stop-connecting stop-tls stop-handshake stop-backoff
         backoff-stable-resets backoff-failure-progresses)
       add_test(NAME native-recovery-${scenario}

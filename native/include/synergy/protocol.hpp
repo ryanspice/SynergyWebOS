@@ -4,6 +4,7 @@
 #include <functional>
 #include <array>
 #include <optional>
+#include <map>
 #include <set>
 #include <span>
 #include <vector>
@@ -50,6 +51,9 @@ class Session {
     std::function<void()> cycle_reset_;
     bool hello_=false,info_=false,active_=false,tab_consumed_=false,home_fired_=false,alt_fired_=false;
     std::set<int> keys_,buttons_,meta_,alt_,synthetic_;
+    // Physical button -> key it pressed. A release can carry another key ID
+    // (AltGr, SysReq) and must still release what the button pressed.
+    std::map<uint16_t,int> pressed_;
     std::optional<int64_t> home_due_,alt_due_;
     std::optional<std::pair<int,int>> position_;
     int wheel_x_=0,wheel_y_=0;
@@ -60,6 +64,8 @@ class Session {
     // A deferred DKRP batch. Its repeats precede every later packet.
     struct Repeat {uint16_t id=0,mods=0,button=0;unsigned remaining=0;} repeat_;
     bool defer_repeats_=false;
+    bool return_requested_=false;
+    bool matches_release(uint16_t id,uint16_t mods,uint16_t button)const;
     void command(const char*);
     void modifiers(uint16_t,int64_t);
     void key_event(uint16_t,uint16_t,uint16_t,int,int64_t);
@@ -85,6 +91,7 @@ public:
     void release()noexcept;
     bool ready()const{return info_;}
     bool active()const{return active_;}
+    bool return_requested()const{return return_requested_;}
     size_t pressed()const{return keys_.size()+buttons_.size();}
 };
 }
