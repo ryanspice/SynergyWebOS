@@ -73,6 +73,53 @@ internal static class Checks
             "sustained playback across repeated stalls and clock offset");
     }
 
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool ShowWindow(IntPtr window,int command);
+
+    private static void ControllerChecks(string? image)
+    {
+        var pads=ControllerProfile.Defaults();
+        Expect(ControllerProfile.Parse("v1\n") is {Length:4} blank && blank.All(p=>p.ToTv && p.Zones.Sum()==0),"default pads");
+        pads[0]=new(true,[10,65,10,10]);pads[2]=new(false,[0,0,0,0]);
+        string text=ControllerProfile.Format(pads);
+        Expect(text=="v1\n0 tv 10 65 10 10\n1 tv 0 0 0 0\n2 pc 0 0 0 0\n3 tv 0 0 0 0\n","bridge format");
+        Expect(ControllerProfile.Format(ControllerProfile.Parse(text)!)==text,"settings round trip");
+        foreach(var bad in new[]{"","v2\n","v1\n4 tv 0 0 0 0\n","v1\n0 tv 0 0 0 96\n","v1\n0 off 0 0 0 0\n","v1\n0 tv 0 0 0 0\n0 pc 0 0 0 0\n"})
+            Expect(ControllerProfile.Parse(bad)==null,"malformed settings rejected");
+        Expect(ControllerProfile.Measure([[0,-18951,300,0],[-900,-18900,0,0]]).SequenceEqual([10,65,8,7]),"measured drift");
+        Expect(ControllerProfile.Measure([[0,-32768,0,0]])[1]==95,"extreme drift stays in range");
+
+        string folder=Path.Combine(AppContext.BaseDirectory,"pads-"+Guid.NewGuid().ToString("N"));
+        string file=Path.Combine(folder,"controllers.cfg");
+        try
+        {
+            using var panel=new ControllerPanel(file,slot=>slot switch {0=>[0,-18951,300,0],1=>[0,0,0,0],_=>null});
+            panel.CreateControl();
+            foreach(Control child in panel.Controls)
+                Expect(panel.ClientRectangle.Contains(child.Bounds),"controller control outside panel");
+            Expect(!File.Exists(file),"opening the panel writes nothing");
+            panel.StartFix(0);
+            for(int i=0;i<30;i++)panel.Poll();
+            Expect(ControllerProfile.Load(file)![0].Zones.SequenceEqual([7,65,8,7]),"fix drift saves the measured zones");
+            panel.Controls.OfType<ComboBox>().ElementAt(1).SelectedIndex=1;
+            var saved=ControllerProfile.Load(file)!;
+            Expect(!saved[1].ToTv && saved[0].ToTv && saved[0].Zones[1]==65,"route changes one pad only");
+            if(image!=null)
+            {
+                // Native inputs only paint when visible: show far offscreen, without focus.
+                panel.StartPosition=FormStartPosition.Manual;
+                panel.Location=new Point(-20000,-20000);
+                panel.ShowInTaskbar=false;
+                ShowWindow(panel.Handle,4);
+                Application.DoEvents();
+                using var pixels=new Bitmap(panel.Width,panel.Height);
+                panel.DrawToBitmap(pixels,new Rectangle(Point.Empty,pixels.Size));
+                pixels.Save(image,System.Drawing.Imaging.ImageFormat.Png);
+            }
+        }
+        finally { if(Directory.Exists(folder))Directory.Delete(folder,true); }
+    }
+
     private static void ConnectChecks()
     {
         var handoff=new ConnectionHealth();
@@ -312,6 +359,7 @@ internal static class Checks
         Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
         Application.EnableVisualStyles();
         string channel="DragonFixture"+Guid.NewGuid().ToString("N");
+        ControllerChecks(args.Length>1?args[1]:null);
         var s=new Settings("192.0.2.1", @"C:\fixture\identity", @"C:\fixture\hosts",channel,
             ["book"], ["lg"], ["old-tv"],@"C:\fixture\absent");
         var borders=Edge.Parse(["section: links","desktop:"," left(0,22) = old-tv(55,100)",

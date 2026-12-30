@@ -87,3 +87,15 @@ A local `settings.json` beside the executable specifies `TvAddress` (verified IP
 Right-click Dragon Connect and choose **Network status…** to inspect Windows link rates, the route to the TV, gateway and TV replies and the TV input bridge. Link rate is the negotiated speed, not measured throughput. A previously established bridge shows restoring for five seconds after the first missing sample. The receiver permits up to four extra early EOF retries within 45 seconds of a Windows address change after successful playback. Key and login failures stop automatic recovery.
 
 Optional Book monitoring uses a local book-monitor.json next to the executable with string fields Alias (existing OpenSSH host alias) and TrustedAddress (original IPv4 known_hosts entry). It requires preconfigured batch authentication. The panel queries adapter state and the established desktop input socket on port 24800 when opened, on refresh and every 30 seconds while visible. Private IPv4 answers for Alias.local may provide alternate routes, always checked against the original host key. Unavailable management does not imply input disconnected. Windows controls adapter preference and Wi-Fi joining. Dragon Connect never stores wireless credentials or changes routes.
+
+## Controllers
+
+Right-click the tray icon and choose **Controllers…** to set, for each of the four
+Windows controller slots, whether it is sent to the TV and how much stick drift to
+ignore. **Fix drift** measures the resting sticks and fills in the dead zones. The
+input bridge picks up changes within half a second while the TV has focus.
+
+Settings belong to the Windows slot, not to a particular pad. They change only what
+the TV receives: PC games still see the pad. Pads paired directly to the TV are
+covered by `native/pad-fix`. This feature is a draft: it has passed synthetic
+checks only and still needs a trial with a real controller.

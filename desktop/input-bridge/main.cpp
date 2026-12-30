@@ -1,3 +1,4 @@
+#include "pad_profile.hpp"
 #include "bridge_wire.hpp"
 #include <openssl/ssl.h>
 #include <openssl/err.h>
@@ -139,7 +140,7 @@ unsigned number(const std::string& text,unsigned low,unsigned high){
     return static_cast<unsigned>(value);
 }
 struct Options {
-    std::string ca,cert,key,pin,listen="127.0.0.1",fixture;
+    std::string ca,cert,key,pin,listen="127.0.0.1",fixture,controllers;
     std::string upstream_cert,upstream_key,upstream_pin,upstream_host="127.0.0.1";
     unsigned port=24801,upstream_port=24800;
 };
@@ -155,6 +156,7 @@ Options options(int argc,char** argv){
         if(key=="--ca")o.ca=value;else if(key=="--cert")o.cert=value;
         else if(key=="--key")o.key=value;else if(key=="--client-sha256")o.pin=value;
         else if(key=="--listen")o.listen=value;else if(key=="--fixture")o.fixture=value;
+        else if(key=="--controllers")o.controllers=value;
         else if(key=="--port")o.port=number(value,1,65535);
         else if(key=="--upstream-port")o.upstream_port=number(value,1,65535);
         else if(key=="--upstream-host"){
@@ -230,6 +232,40 @@ std::array<GamepadState,4> capture(const Options& o){
 #endif
     return result;
 }
+
+// Reads controllers.cfg at most twice a second while the TV has focus, so the
+// tray can reroute or retune a connected pad without restarting the bridge.
+class PadControl {
+    std::filesystem::path path_;
+    pad_profile::Filter filter_;
+    std::string last_="v1\n";
+    std::int64_t next_=0;
+public:
+    explicit PadControl(const Options& o){
+        if(!o.controllers.empty())path_=std::filesystem::path(o.controllers);
+#ifdef _WIN32
+        else if(o.fixture.empty()){
+            wchar_t base[MAX_PATH]{};
+            const auto size=GetEnvironmentVariableW(L"LOCALAPPDATA",base,MAX_PATH);
+            if(size&&size<MAX_PATH)path_=std::filesystem::path(base)/L"DragonConnect"/L"controllers.cfg";
+        }
+#endif
+    }
+    void apply(std::array<GamepadState,4>& states,std::int64_t now){
+        if(!path_.empty()&&now>=next_){
+            next_=now+500;
+            std::string text="v1\n";std::error_code error;
+            if(std::filesystem::exists(path_,error)||error){
+                std::ifstream file(path_,std::ios::binary);
+                std::array<char,1025> bytes{};file.read(bytes.data(),static_cast<std::streamsize>(bytes.size()));
+                text.assign(bytes.data(),static_cast<std::size_t>(file.gcount()));
+            }
+            // A partial or invalid file keeps the last good settings.
+            if(text!=last_)if(const auto next=pad_profile::parse(text)){filter_.set(*next);last_=text;}
+        }
+        filter_.apply(states);
+    }
+};
 
 using Context=std::unique_ptr<SSL_CTX,decltype(&SSL_CTX_free)>;
 using Stream=std::unique_ptr<SSL,decltype(&SSL_free)>;
@@ -347,6 +383,7 @@ void relay(SSL* ssl,Socket tv,Socket core,SSL* upstream,const Options& o){
     const std::uint8_t* classic_data=nullptr;
     Bytes classic_frozen;
     std::int64_t next_sample=0;
+    PadControl pad_control(o);
     std::int64_t tv_progress=now_ms(),core_progress=now_ms();
     bridge_wire::FrameDeadline core_frame,tv_frame;
     std::array<std::uint8_t,16384> buffer{},core_buffer{};
@@ -364,6 +401,7 @@ void relay(SSL* ssl,Socket tv,Socket core,SSL* upstream,const Options& o){
 
         if(focus&&now>=next_sample){
             auto states=capture(o);
+            pad_control.apply(states,now);
             for(std::size_t slot=0;slot<Slots;++slot){
                 if(!initialized||states[slot]!=previous[slot]||(states[slot].connected&&now-refreshed[slot]>=ControllerRefreshMs)){
                     try{pads.observe(static_cast<std::uint8_t>(slot),observed.capture,states[slot],now);}
@@ -596,7 +634,7 @@ void session_end(const std::exception& error,std::int64_t started){
 
 int main(int argc,char** argv){
     if(argc==2&&(std::string(argv[1])=="--help"||std::string(argv[1])=="--version")){
-        std::cout<<"Synergy input bridge 0.4.2\n--ca PEM --cert PEM --key PEM --client-sha256 HEX [--listen PRIVATE_IPV4] [--port 24801] [--upstream-port 24800] [--fixture FILE]\nOptional upstream TLS: --upstream-cert PEM --upstream-key PEM --upstream-server-sha256 HEX [--upstream-host IPV4]\nXInput forwarding while TV focus is captured; PC-side controller suppression is not provided.\n";return 0;
+        std::cout<<"Synergy input bridge 0.4.2\n--ca PEM --cert PEM --key PEM --client-sha256 HEX [--listen PRIVATE_IPV4] [--port 24801] [--upstream-port 24800] [--fixture FILE] [--controllers FILE]\nOptional upstream TLS: --upstream-cert PEM --upstream-key PEM --upstream-server-sha256 HEX [--upstream-host IPV4]\nXInput forwarding while TV focus is captured; PC-side controller suppression is not provided.\n";return 0;
     }
 #ifdef _WIN32
     WSADATA data{};if(WSAStartup(MAKEWORD(2,2),&data)!=0)return 2;
