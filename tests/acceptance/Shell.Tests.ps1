@@ -77,4 +77,12 @@ $map['shell: tvctl.sh does not hardcode a legacy launcher and defaults to system
     'home defaults ok'
 }
 
+$map['shell: client argument order for start, restart and autostart'] = {
+    $shell = Get-ShPath
+    if (-not $shell) { Block-Test 'POSIX shell required for client argument test' }
+    $fixture = Join-Path (Get-RepoRoot) 'tests/acceptance/client-arguments.cjs'
+    & node $fixture $shell
+    if ($LASTEXITCODE -ne 0) { throw 'Client argument contract failed' }
+}
+
 $map

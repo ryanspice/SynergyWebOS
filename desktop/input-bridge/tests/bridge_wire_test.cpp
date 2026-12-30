@@ -42,6 +42,12 @@ void test_framer_focus() {
     check(framer.active && framer.capture == 41, "fragmented CINN updates focus and capture ID");
     check(framer.boundary(), "framer returns to a boundary after CINN");
 
+    bridge_wire::Framer ordered;
+    feed(ordered, bridge_wire::framed(
+        bridge_wire::Bytes{'C', 'I', 'N', 'N', 1, 2, 3, 4, 0x12, 0x34, 0x56, 0x78, 5, 6}), 1);
+    check(ordered.active && ordered.capture == 0x12345678u && ordered.boundary(),
+          "fragmented CINN preserves big-endian order of all four capture bytes");
+
     auto cout = bridge_wire::framed(bridge_wire::Bytes{'C', 'O', 'U', 'T'});
     feed(framer, cout, 3);
     check(!framer.active, "COUT clears focus");
